@@ -44,24 +44,33 @@ something unexpected, the message gets no reply.
 
 ## Install
 
+### Desktop app
+
+Open the "Install plugin" dialog and enter this in the Repository field:
+
+```
+supermomonga/hermes-plugin-natural-conversation/natural_conversation
+```
+
+Then choose the profile to install it into.
+
+### CLI
+
 ```bash
 hermes plugins install supermomonga/hermes-plugin-natural-conversation/natural_conversation --enable
 ```
 
-In the Desktop app's "Install plugin" dialog, enter either the same
-`supermomonga/hermes-plugin-natural-conversation/natural_conversation` or this URL:
+Plugins are per profile: use `hermes -p <profile> plugins install ...` to install it into another
+profile.
 
-```
-https://github.com/supermomonga/hermes-plugin-natural-conversation/tree/main/natural_conversation
-```
+### Notes
 
-A plain `https://github.com/<owner>/<repo>/natural_conversation` URL does not work: Hermes reads
-a subdirectory from a GitHub URL only after `/tree/<branch>/`, and otherwise tries to clone the
-whole URL as a repository.
-
-The plugin lives in the `natural_conversation/` directory of this repository; the rest of the
-repository is development tooling. Plugins are per profile: use `hermes -p <profile> plugins install ...`
-to install it into another profile.
+- The plugin lives in the `natural_conversation/` directory of this repository; the rest of the
+  repository is development tooling. Always include `/natural_conversation` in what you enter.
+- A full GitHub URL also works, but only with `/tree/<branch>/` before the directory:
+  `https://github.com/supermomonga/hermes-plugin-natural-conversation/tree/main/natural_conversation`.
+  `https://github.com/supermomonga/hermes-plugin-natural-conversation/natural_conversation`
+  fails with "repository not found", because Hermes tries to clone the whole URL as a repository.
 
 ## Configure
 
