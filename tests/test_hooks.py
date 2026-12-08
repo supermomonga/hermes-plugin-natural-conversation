@@ -7,7 +7,7 @@ import pytest
 
 import natural_conversation as nc
 from natural_conversation import classifier, discord_api
-from tests.helpers import BOT, CHANNEL, GUILD, OTHER, USER, message, now_ms, snowflake
+from tests.helpers import BOT, CHANNEL, GUILD, OTHER, THREAD, USER, message, now_ms, snowflake
 
 SECRETS = {'DISCORD_BOT_TOKEN': 'discord-token', 'TYPESAFE_API_KEY': 'typesafe-key'}
 
@@ -52,8 +52,8 @@ def make_plugin(secrets=SECRETS, **settings):
                                   secret=lambda name: secrets.get(name, ''))
 
 
-def admit(plugin, mid, text, *, channel=CHANNEL, guild=GUILD, chat_type='group', platform='discord'):
-    source = {'chat_id': channel, 'chat_type': chat_type, 'scope_id': guild, 'guild_id': guild}
+def admit(plugin, mid, text, *, channel=CHANNEL, guild=GUILD, chat_type='group', platform='discord', **extra):
+    source = {'chat_id': channel, 'chat_type': chat_type, 'scope_id': guild, 'guild_id': guild, **extra}
     return asyncio.run(plugin.on_admission(session_key='k', platform=platform, source=source,
                                            message_id=mid, text=text))
 
@@ -196,6 +196,48 @@ def test_bot_identity_is_cached(discord):
     assert discord.user_calls == 1
 
 
+def thread_message(discord, content='could someone check the build?', **extra):
+    mid = snowflake(now_ms() - 500, 3)
+    discord.messages[mid] = message(mid, content=content, channel=THREAD, **extra)
+    return mid
+
+
+def test_thread_under_a_managed_channel_is_decided_like_the_channel(discord):
+    plugin = make_plugin()
+    discord.history = [message(snowflake(now_ms() - 5000), content='earlier in the thread', author=OTHER,
+                               channel=THREAD)]
+    discord.scores = [0.2, 0.9]
+    quiet = thread_message(discord)
+    assert admit(plugin, quiet, 'could someone check the build?', channel=THREAD, chat_type='thread',
+                 parent_chat_id=CHANNEL) == {'action': 'handled'}
+    assert discord.states[0][0]['previous_messages'] == [{'speaker': 'participant_1', 'text': 'earlier in the thread'}]
+    asked = snowflake(now_ms() - 400, 4)
+    discord.messages[asked] = message(asked, content='bot, can you check it?', channel=THREAD)
+    assert admit(plugin, asked, 'bot, can you check it?', channel=THREAD, chat_type='thread',
+                 parent_chat_id=CHANNEL) is None
+
+
+def test_mention_in_a_thread_runs_the_agent(discord):
+    plugin = make_plugin(mode='mention_only')
+    mid = thread_message(discord, content=f'<@{BOT}> summarize this', mentions=[{'id': BOT}])
+    assert admit(plugin, mid, 'summarize this', channel=THREAD, chat_type='thread', parent_chat_id=CHANNEL) is None
+
+
+def test_thread_under_an_unmanaged_channel_is_left_alone(discord):
+    plugin = make_plugin()
+    mid = thread_message(discord)
+    assert admit(plugin, mid, 'x', channel=THREAD, chat_type='thread', parent_chat_id='110000000000000009') is None
+    assert admit(plugin, mid, 'x', channel=THREAD, chat_type='thread') is None
+    assert discord.user_calls == 0
+
+
+def test_auto_created_thread_reads_the_message_from_the_parent(discord):
+    plugin = make_plugin(mode='mention_only')
+    mid = new_message(discord, content=f'<@{BOT}> deploy please', mentions=[{'id': BOT}])
+    assert admit(plugin, mid, 'deploy please', channel=THREAD, chat_type='thread', parent_chat_id=CHANNEL,
+                 auto_thread_created=True) is None
+
+
 def test_register_wires_both_hooks():
     hooks = {}
     ctx = SimpleNamespace(get_config=lambda key, default=None: default,
@@ -206,12 +248,14 @@ def test_register_wires_both_hooks():
 
 # -- busy guard ----------------------------------------------------------------------------------
 
-def busy_event(text='anyone around?', *, mentions=(), reference=None):
+def busy_event(text='anyone around?', *, mentions=(), reference=None, thread=False):
     mid = snowflake(now_ms())
-    raw = SimpleNamespace(id=int(mid), channel=SimpleNamespace(id=int(CHANNEL)), content=text,
+    chat_id = THREAD if thread else CHANNEL
+    raw = SimpleNamespace(id=int(mid), channel=SimpleNamespace(id=int(chat_id)), content=text,
                           mentions=[SimpleNamespace(id=int(u)) for u in mentions], reference=reference,
                           guild=SimpleNamespace(me=SimpleNamespace(id=int(BOT))))
-    source = SimpleNamespace(platform=SimpleNamespace(value='discord'), chat_type='group', chat_id=CHANNEL,
+    source = SimpleNamespace(platform=SimpleNamespace(value='discord'), chat_type='thread' if thread else 'group',
+                             chat_id=chat_id, parent_chat_id=CHANNEL if thread else None,
                              scope_id=GUILD, guild_id=GUILD)
     return SimpleNamespace(source=source, raw_message=raw, text=text, message_id=mid, media_urls=[],
                            internal=False, message_type=SimpleNamespace(value='text'), get_command=lambda: None)
@@ -270,6 +314,12 @@ def test_busy_guard_respects_settings_and_fails_open(monkeypatch):
 def test_busy_guard_with_wildcard_channels(approval_modules, channels):
     plugin = make_plugin(channels=channels)
     assert plugin.on_pre_dispatch(event=busy_event(), gateway=FakeGateway())['action'] == 'skip'
+
+
+def test_busy_guard_in_a_managed_thread(approval_modules):
+    assert make_plugin().on_pre_dispatch(event=busy_event(thread=True), gateway=FakeGateway())['action'] == 'skip'
+    other = make_plugin(channels=['110000000000000009'])
+    assert other.on_pre_dispatch(event=busy_event(thread=True), gateway=FakeGateway()) is None
 
 
 def test_busy_guard_uses_configured_bot_id(approval_modules):

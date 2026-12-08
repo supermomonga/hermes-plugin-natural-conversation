@@ -1,6 +1,6 @@
 [project]
 name = "hermes-plugin-natural-conversation"
-version = "0.2.0"
+version = "0.3.0"
 description = "Hermes plugin that lets a Discord bot join group conversations naturally"
 readme = "README.md"
 authors = [

@@ -4,7 +4,7 @@ A [Hermes Agent](https://github.com/NousResearch/hermes-agent) plugin that lets 
 take part in group-channel conversations the way a person would: it answers when it is
 mentioned or replied to, and otherwise only speaks up when the message is actually meant for it.
 
-In the channels you configure:
+In the channels you configure, and in threads and forum posts under them:
 
 | Message | What happens |
 | --- | --- |
@@ -13,8 +13,8 @@ In the channels you configure:
 | Any other plain text message | A classifier reads it with the recent conversation and decides whether the bot is being addressed. Only then does the agent turn run. |
 | Anything that can't be judged safely (attachments, embeds, other people's mentions, replies to humans, edited/merged text, stale messages) | Consumed silently. |
 
-Messages in other channels, DMs and threads are left alone, so the rest of the gateway behaves
-as before.
+Messages in other channels (and their threads) and DMs are left alone, so the rest of the gateway
+behaves as before.
 
 ## How it works
 
@@ -103,9 +103,10 @@ discord:
   use `"*"` for every channel.
 - **Don't use `require_mention: false`** (`DISCORD_REQUIRE_MENTION=false`) instead. It does not
   make channels free-response: with the default `auto_thread: true`, the adapter then opens a new
-  thread for every message, and the plugin doesn't handle threads, so the bot would answer every
-  message. Free-response channels skip auto-threading, which is why the plugin relies on them.
-  For the same reason, leave `free_response_auto_thread` at its default `false`.
+  thread for every top-level message before the plugin decides anything, so the channel fills up
+  with threads, mostly empty, and replies land in those threads instead of the conversation.
+  Free-response channels skip auto-threading, which is why the plugin relies on them. For the same
+  reason, leave `free_response_auto_thread` at its default `false`.
 - **`"*"` covers every server the bot is in.** The adapter has no per-server wildcard, so pair
   `free_response_channels: "*"` with `channels: ["*"]` in the plugin. With `channels:
   ["server_id/*"]`, channels in the bot's other servers would become mention-free without the
@@ -149,7 +150,7 @@ TYPESAFE_API_KEY=...
 | Key | Default | Description |
 | --- | --- | --- |
 | `mode` | `live` | `live`: reply when the classifier says so. `shadow`: classify and log, but never reply to un-mentioned messages (use it to tune `threshold`). `mention_only`: answer mentions and replies to the bot only; no classifier calls. |
-| `channels` | `[]` | Channels to manage. Each entry is a channel ID, `server_id/channel_id`, a channel link (`https://discord.com/channels/<server>/<channel>`, from "Copy Link"), `server_id/*` (every channel in that server) or `*` (every channel). An entry with a server only works in that server, even when a wildcard is also listed. See [Discord adapter settings](#1-discord-adapter-settings) before using wildcards. |
+| `channels` | `[]` | Channels to manage. Each entry is a channel ID, `server_id/channel_id`, a channel link (`https://discord.com/channels/<server>/<channel>`, from "Copy Link"), `server_id/*` (every channel in that server) or `*` (every channel). Threads and forum posts follow their parent channel. An entry with a server only works in that server, even when a wildcard is also listed. See [Discord adapter settings](#1-discord-adapter-settings) before using wildcards. |
 | `threshold` | `0.8` | Reply when the classifier probability is at or above this value (0 to 1). |
 | `assistant_name` | `""` | The name people use for the bot. Empty uses the bot's Discord display name. |
 | `assistant_role` | `assistant` | What the bot is, as told to the classifier, e.g. `office assistant` or `support bot for the infra team`. |
@@ -192,9 +193,10 @@ natural-conversation message_id=... decision=ambient reason=session-busy route=s
 
 ## Limitations
 
-- Only top-level messages in guild text channels are handled; threads and DMs are not. The
-  adapter treats threads under a free-response channel as free-response too, so in those threads
-  the bot answers every message, as Hermes does without the plugin.
+- DMs are not handled. Threads are handled only under a managed channel (or when the thread
+  itself is listed in `channels`).
+- In a thread started from a channel message, that starting message is not part of the
+  classifier's context; the thread's own messages are.
 - The busy guard relies on internal (non-public) Hermes gateway functions, so
   `hermes plugins validate` warns about private imports. If a Hermes update changes them, or
   plugins run with `plugins.isolation: host` (where the hook gets no live gateway), the guard

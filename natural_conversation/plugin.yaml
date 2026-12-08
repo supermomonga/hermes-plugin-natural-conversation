@@ -1,5 +1,5 @@
 name: natural-conversation
-version: "0.2.0"
+version: "0.3.0"
 description: >-
   Lets a Hermes Discord bot join group-channel conversations naturally: it always answers
   mentions and replies to its own messages, and a classifier decides when an un-mentioned

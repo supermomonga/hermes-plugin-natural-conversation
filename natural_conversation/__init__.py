@@ -28,6 +28,8 @@ DEDUPE_SIZE = 2048
 
 AGENT = 'agent'
 SILENT = 'silent'
+# Top-level messages in a server channel, and messages inside a thread (or forum post).
+MANAGED_CHAT_TYPES = ('group', 'thread')
 
 
 def _secret(name: str) -> str:
@@ -114,13 +116,15 @@ class NaturalConversation:
         stores nothing and never grants anything.
         """
         source = getattr(event, 'source', None)
+        chat_type = getattr(source, 'chat_type', None)
         if (gateway is None or getattr(getattr(source, 'platform', None), 'value', '') != 'discord'
-                or getattr(source, 'chat_type', None) != 'group' or getattr(event, 'internal', False)):
+                or chat_type not in MANAGED_CHAT_TYPES or getattr(event, 'internal', False)):
             return None
         settings = self.settings()
         channel = getattr(source, 'chat_id', None)
         guild = getattr(source, 'scope_id', None) or getattr(source, 'guild_id', None)
-        if not settings.busy_guard or settings.channel_scope(channel, guild) != ALLOWED:
+        parent = getattr(source, 'parent_chat_id', None) if chat_type == 'thread' else None
+        if not settings.busy_guard or settings.channel_scope(channel, guild, parent) != ALLOWED:
             return None
         bot_id = settings.bot_user_id or _raw_bot_id(event)
         if (not valid_id(bot_id) or event.get_command()
@@ -144,16 +148,20 @@ class NaturalConversation:
     # -- post_gateway_admission ------------------------------------------------------------
 
     async def on_admission(self, *, platform=None, source=None, message_id=None, text='', **_):
-        if platform != 'discord' or not isinstance(source, dict) or source.get('chat_type') != 'group':
+        if (platform != 'discord' or not isinstance(source, dict)
+                or source.get('chat_type') not in MANAGED_CHAT_TYPES):
             return None
         settings = self.settings()
-        channel = source.get('chat_id')
-        scope = settings.channel_scope(channel, source.get('scope_id') or source.get('guild_id'))
+        chat_id = source.get('chat_id')
+        parent = source.get('parent_chat_id') if source.get('chat_type') == 'thread' else None
+        scope = settings.channel_scope(chat_id, source.get('scope_id') or source.get('guild_id'), parent)
         if scope == IGNORED:
             return None
         if scope == DENIED:
             route, decision, reason = SILENT, UNKNOWN, 'server-mismatch'
         else:
+            # A thread the gateway just opened for this message: the message itself is in the parent.
+            channel = parent if source.get('auto_thread_created') else chat_id
             route, decision, reason = await self._decide(settings, channel, message_id, text)
         LOG.info('%s message_id=%s decision=%s reason=%s mode=%s route=%s', NAME,
                  message_id if valid_id(message_id) else '-', decision, reason, settings.mode, route)

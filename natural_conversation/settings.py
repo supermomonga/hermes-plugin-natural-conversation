@@ -85,22 +85,24 @@ def parse_channel(entry) -> tuple[str, str | None] | None:
 class ChannelRules:
     """Which Discord channels the plugin manages.
 
-    A channel listed on its own wins over the wildcards, so ``server_id/channel_id`` still
-    rejects that channel in another server even when ``*`` is also listed.
+    A thread follows its parent channel unless the thread itself is listed. A channel listed on
+    its own wins over the wildcards, so ``server_id/channel_id`` still rejects that channel in
+    another server even when ``*`` is also listed.
     """
 
     channels: Mapping[str, str | None] = field(default_factory=lambda: MappingProxyType({}))
     servers: frozenset[str] = field(default_factory=frozenset)
     every_channel: bool = False
 
-    def scope(self, chat_id, guild_id) -> str:
+    def scope(self, chat_id, guild_id, parent_id=None) -> str:
         if not valid_id(chat_id):
             return IGNORED
-        if chat_id in self.channels:
-            expected = self.channels[chat_id]
-            if expected is None:
-                return ALLOWED
-            return ALLOWED if valid_id(guild_id) and guild_id == expected else DENIED
+        for channel in (chat_id, parent_id):
+            if valid_id(channel) and channel in self.channels:
+                expected = self.channels[channel]
+                if expected is None:
+                    return ALLOWED
+                return ALLOWED if valid_id(guild_id) and guild_id == expected else DENIED
         if self.every_channel or (valid_id(guild_id) and guild_id in self.servers):
             return ALLOWED
         return IGNORED
@@ -151,8 +153,9 @@ class Settings:
     busy_guard: bool = True
     bot_user_id: str | None = None
 
-    def channel_scope(self, chat_id, guild_id) -> str:
-        return self.channels.scope(chat_id, guild_id)
+    def channel_scope(self, chat_id, guild_id, parent_id=None) -> str:
+        """``parent_id`` is the parent channel when ``chat_id`` is a thread."""
+        return self.channels.scope(chat_id, guild_id, parent_id)
 
     def persona(self, discord_name: str = '') -> Persona:
         return Persona(name=self.assistant_name or discord_name, role=self.assistant_role,

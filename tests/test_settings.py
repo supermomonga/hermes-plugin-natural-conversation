@@ -95,3 +95,16 @@ def test_explicit_server_pin_wins_over_wildcards():
     loaded = s.load_settings(config(channels=['*', f'{other_guild}/*', f'{GUILD}/{CHANNEL}']))
     assert loaded.channel_scope(CHANNEL, GUILD) == s.ALLOWED
     assert loaded.channel_scope(CHANNEL, other_guild) == s.DENIED
+
+
+def test_threads_follow_their_parent_channel():
+    thread, other_guild = '120000000000000001', '100000000000000009'
+    loaded = s.load_settings(config(channels=[f'{GUILD}/{CHANNEL}']))
+    assert loaded.channel_scope(thread, GUILD, CHANNEL) == s.ALLOWED
+    assert loaded.channel_scope(thread, other_guild, CHANNEL) == s.DENIED
+    assert loaded.channel_scope(thread, GUILD, '110000000000000009') == s.IGNORED
+    assert loaded.channel_scope(thread, GUILD) == s.IGNORED
+    listed = s.load_settings(config(channels=[thread]))
+    assert listed.channel_scope(thread, GUILD, '110000000000000009') == s.ALLOWED
+    pinned = s.load_settings(config(channels=['*', f'{other_guild}/{CHANNEL}']))
+    assert pinned.channel_scope(thread, GUILD, CHANNEL) == s.DENIED
