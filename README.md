@@ -38,8 +38,8 @@ something unexpected, the message gets no reply.
 ## Requirements
 
 - Hermes Agent with the Discord gateway set up (`DISCORD_BOT_TOKEN`).
-- The managed channels listed in Hermes' `discord.free_response_channels`, so the gateway
-  admits un-mentioned messages at all.
+- The Discord adapter set up so that the managed channels need no mention, and (recommended) so
+  that the agent may stay silent there. See [Discord adapter settings](#1-discord-adapter-settings).
 - A TypeSafe API key in `TYPESAFE_API_KEY` for the `live` and `shadow` modes.
 
 ## Install
@@ -74,15 +74,40 @@ profile.
 
 ## Configure
 
+### 1. Discord adapter settings
+
+These go in the profile's `config.yaml`, outside the plugin's own settings. Restart the gateway
+after changing them.
+
+```yaml
+discord:
+  free_response_channels:          # required: deliver un-mentioned messages to the plugin
+    - "222222222222222222"
+  channel_overrides:
+    "222222222222222222":
+      allow_silence: true          # recommended: let the agent decline with [SILENT]
+```
+
+- **`free_response_channels` (required).** By default the Discord adapter drops channel messages
+  that don't mention the bot, so the plugin never sees them. List every managed channel here.
+  Don't use `require_mention: false` (`DISCORD_REQUIRE_MENTION=false`) instead: that removes the
+  mention requirement in every channel, and the plugin leaves channels it doesn't manage alone,
+  so the bot would answer every message there.
+- **`allow_silence: true` (recommended).** Messages the plugin turns away never reach the agent,
+  so this setting doesn't affect them. It matters for the messages the plugin lets through: if the
+  agent still decides the message isn't for it and answers with only a silence token such as
+  `[SILENT]` or `NO_REPLY`, Hermes on Discord normally posts a short notice in its place. With
+  `allow_silence: true` the agent stays silent instead, which makes it a second filter behind the
+  classifier. Set it per channel under `channel_overrides` as above: setting it for the whole
+  platform (`discord.allow_silence`) also lets DMs go unanswered.
+
+### 2. Plugin settings
+
 Settings live under `plugins.entries.natural-conversation.settings` in the profile's
 `config.yaml`. You can also edit them with `hermes plugins config natural-conversation` or in the
 Desktop app's plugin settings. Changes apply to the next message without a restart.
 
 ```yaml
-discord:
-  free_response_channels:
-    - "222222222222222222"
-
 plugins:
   entries:
     natural-conversation:
@@ -93,13 +118,14 @@ plugins:
         assistant_role: office assistant
 ```
 
-Put the API key in the profile's `.env` (or set it from `hermes plugins config`):
+Put the API key in the profile's `.env`, or enter it in the plugin's settings page in the Desktop
+app (the "TypeSafe API key" field) or with `hermes plugins config`:
 
 ```bash
 TYPESAFE_API_KEY=...
 ```
 
-### Settings
+### Settings reference
 
 | Key | Default | Description |
 | --- | --- | --- |
