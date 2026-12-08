@@ -1,0 +1,71 @@
+import pytest
+
+from natural_conversation import settings as s
+from tests.helpers import BOT, CHANNEL, GUILD
+
+
+def config(**values):
+    return lambda key, default=None: values.get(key, default)
+
+
+@pytest.mark.parametrize('entry, expected', [
+    (CHANNEL, (CHANNEL, None)),
+    (int(CHANNEL), (CHANNEL, None)),
+    (f'{GUILD}/{CHANNEL}', (CHANNEL, GUILD)),
+    (f'https://discord.com/channels/{GUILD}/{CHANNEL}', (CHANNEL, GUILD)),
+    (f'https://ptb.discord.com/channels/{GUILD}/{CHANNEL}/', (CHANNEL, GUILD)),
+    ('123', None),
+    (f'bad/{CHANNEL}', None),
+    (True, None),
+])
+def test_parse_channel(entry, expected):
+    assert s.parse_channel(entry) == expected
+
+
+def test_defaults():
+    loaded = s.load_settings(config())
+    assert loaded.mode == s.LIVE
+    assert dict(loaded.channels) == {}
+    assert loaded.threshold == 0.8
+    assert loaded.context_messages == 10
+    assert loaded.busy_guard is True
+    assert loaded.reply_counts_as_mention is True
+    assert loaded.bot_user_id is None
+
+
+def test_channel_scope():
+    other = '110000000000000002'
+    loaded = s.load_settings(config(channels=[f'{GUILD}/{CHANNEL}', other]))
+    assert loaded.channel_scope(CHANNEL, GUILD) == s.ALLOWED
+    assert loaded.channel_scope(CHANNEL, '100000000000000002') == s.DENIED
+    assert loaded.channel_scope(CHANNEL, None) == s.DENIED
+    assert loaded.channel_scope(other, None) == s.ALLOWED
+    assert loaded.channel_scope('110000000000000003', GUILD) == s.IGNORED
+
+
+def test_conflicting_channel_entries_are_denied():
+    loaded = s.load_settings(config(channels=[f'{GUILD}/{CHANNEL}', CHANNEL]))
+    assert loaded.channel_scope(CHANNEL, GUILD) == s.DENIED
+
+
+def test_invalid_values_fall_back_to_safe_defaults():
+    loaded = s.load_settings(config(mode='reply_to_everything', threshold=2, context_messages=11,
+                                    busy_guard='yes', bot_user_id='abc', channels='not-a-list'))
+    assert loaded.mode == s.MENTION_ONLY
+    assert loaded.threshold == 0.8
+    assert loaded.context_messages == 10
+    assert loaded.busy_guard is True
+    assert loaded.bot_user_id is None
+    assert dict(loaded.channels) == {}
+
+
+def test_valid_values():
+    loaded = s.load_settings(config(mode='shadow', threshold=1, context_messages=0, bot_user_id=f' {BOT} ',
+                                    assistant_name='Sakura', assistant_role='office assistant'))
+    assert loaded.mode == s.SHADOW
+    assert loaded.threshold == 1.0
+    assert loaded.context_messages == 0
+    assert loaded.bot_user_id == BOT
+    persona = loaded.persona('Discord Name')
+    assert (persona.name, persona.role) == ('Sakura', 'office assistant')
+    assert s.load_settings(config()).persona('Discord Name').name == 'Discord Name'

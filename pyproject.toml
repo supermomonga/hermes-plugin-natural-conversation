@@ -1,17 +1,35 @@
 [project]
 name = "hermes-plugin-natural-conversation"
 version = "0.1.0"
-description = "Add your description here"
+description = "Hermes plugin that lets a Discord bot join group conversations naturally"
 readme = "README.md"
 authors = [
     { name = "supermomonga", email = "377137+supermomonga@users.noreply.github.com" }
 ]
-requires-python = ">=3.14"
+# Hermes runs plugins in its own interpreter (Python >=3.11,<3.15). The plugin itself only uses
+# the standard library; this project exists for development tooling.
+requires-python = ">=3.11"
 dependencies = []
 
-[project.scripts]
-hermes-plugin-natural-conversation = "hermes_plugin_natural_conversation:main"
+[dependency-groups]
+dev = [
+    "pytest>=8,<10",
+    "ruff>=0.8,<1",
+]
 
-[build-system]
-requires = ["uv_build>=0.13.13,<0.14.0"]
-build-backend = "uv_build"
+[tool.uv]
+package = false
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["."]
+
+[tool.ruff]
+line-length = 120
+target-version = "py311"
+
+[tool.ruff.format]
+quote-style = "single"
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "I", "B", "UP"]

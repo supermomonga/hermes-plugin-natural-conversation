@@ -1,0 +1,93 @@
+name: natural-conversation
+version: "0.1.0"
+description: >-
+  Lets a Hermes Discord bot join group-channel conversations naturally: it always answers
+  mentions and replies to its own messages, and a classifier decides when an un-mentioned
+  message is meant for it.
+manifest_version: 2
+api_version: 1
+homepage: https://github.com/supermomonga/hermes-plugin-natural-conversation
+tags: [gateway, discord]
+provides_hooks:
+  - pre_gateway_dispatch
+  - post_gateway_admission
+config_schema:
+  mode:
+    type: str
+    choices: [live, shadow, mention_only]
+    default: live
+    label: Mode
+    description: >-
+      live replies when the classifier says so; shadow only logs the classifier decision for
+      un-mentioned messages; mention_only answers mentions and replies to the bot and ignores
+      everything else.
+  channels:
+    type: list
+    default: []
+    label: Channels
+    description: >-
+      Discord channels the plugin manages. Each entry is a channel ID, "server_id/channel_id"
+      or a channel link (https://discord.com/channels/<server>/<channel>). Entries with a server
+      only work in that server. Add the same channels to discord.free_response_channels.
+  threshold:
+    type: float
+    default: 0.8
+    label: Reply threshold
+    description: Classifier probability (0 to 1) at or above which the bot replies to an un-mentioned message.
+  assistant_name:
+    type: str
+    default: ""
+    label: Assistant name
+    description: Name people use for the bot in the chat. Empty uses the bot's Discord display name.
+  assistant_role:
+    type: str
+    default: assistant
+    label: Assistant role
+    description: What the bot is, as shown to the classifier (for example "office assistant").
+  extra_instructions:
+    type: str
+    default: ""
+    label: Extra classifier instructions
+    description: Optional text appended to the classifier instructions, such as what the channel is for.
+  classifier_model:
+    type: str
+    default: jev-latest
+    label: Classifier model
+    description: TypeSafe model used for the reply decision.
+  context_messages:
+    type: int
+    default: 10
+    label: Context messages
+    description: Number of earlier messages (0 to 10) given to the classifier as context.
+  context_max_age_seconds:
+    type: int
+    default: 3600
+    label: Context max age (seconds)
+    description: Earlier messages older than this are left out of the context.
+  max_classifications_per_minute:
+    type: int
+    default: 60
+    label: Classifier calls per minute
+    description: Upper bound on classifier requests per minute; messages over the limit get no reply.
+  reply_counts_as_mention:
+    type: bool
+    default: true
+    label: Replies count as mentions
+    description: Answer Discord replies to the bot's own messages as if the bot were mentioned.
+  busy_guard:
+    type: bool
+    default: true
+    label: Busy guard
+    description: >-
+      While the bot is already working in a channel, drop un-mentioned plain messages instead of
+      passing them to the running turn.
+  bot_user_id:
+    type: str
+    default: ""
+    label: Bot user ID
+    description: Optional. The bot's Discord user ID; detected from DISCORD_BOT_TOKEN when empty.
+  typesafe_api_key:
+    type: secret
+    env: TYPESAFE_API_KEY
+    label: TypeSafe API key
+    description: API key for the classifier. Not needed in mention_only mode.
