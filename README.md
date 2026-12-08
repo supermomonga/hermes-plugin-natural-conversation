@@ -79,6 +79,8 @@ profile.
 These go in the profile's `config.yaml`, outside the plugin's own settings. Restart the gateway
 after changing them.
 
+For specific channels:
+
 ```yaml
 discord:
   free_response_channels:          # required: deliver un-mentioned messages to the plugin
@@ -88,18 +90,35 @@ discord:
       allow_silence: true          # recommended: let the agent decline with [SILENT]
 ```
 
+For every channel (with `channels: ["*"]` in the plugin settings):
+
+```yaml
+discord:
+  free_response_channels: "*"
+  allow_silence: true              # applies to DMs too; see below
+```
+
 - **`free_response_channels` (required).** By default the Discord adapter drops channel messages
-  that don't mention the bot, so the plugin never sees them. List every managed channel here.
-  Don't use `require_mention: false` (`DISCORD_REQUIRE_MENTION=false`) instead: that removes the
-  mention requirement in every channel, and the plugin leaves channels it doesn't manage alone,
-  so the bot would answer every message there.
+  that don't mention the bot, so the plugin never sees them. List every managed channel here, or
+  use `"*"` for every channel.
+- **Don't use `require_mention: false`** (`DISCORD_REQUIRE_MENTION=false`) instead. It does not
+  make channels free-response: with the default `auto_thread: true`, the adapter then opens a new
+  thread for every message, and the plugin doesn't handle threads, so the bot would answer every
+  message. Free-response channels skip auto-threading, which is why the plugin relies on them.
+  For the same reason, leave `free_response_auto_thread` at its default `false`.
+- **`"*"` covers every server the bot is in.** The adapter has no per-server wildcard, so pair
+  `free_response_channels: "*"` with `channels: ["*"]` in the plugin. With `channels:
+  ["server_id/*"]`, channels in the bot's other servers would become mention-free without the
+  plugin deciding for them, and the bot would answer every message there. Use `server_id/*` only
+  when the bot is in that one server, or list that server's channels in `free_response_channels`.
 - **`allow_silence: true` (recommended).** Messages the plugin turns away never reach the agent,
   so this setting doesn't affect them. It matters for the messages the plugin lets through: if the
   agent still decides the message isn't for it and answers with only a silence token such as
   `[SILENT]` or `NO_REPLY`, Hermes on Discord normally posts a short notice in its place. With
   `allow_silence: true` the agent stays silent instead, which makes it a second filter behind the
-  classifier. Set it per channel under `channel_overrides` as above: setting it for the whole
-  platform (`discord.allow_silence`) also lets DMs go unanswered.
+  classifier. Prefer setting it per channel under `channel_overrides`: the platform-wide
+  `discord.allow_silence` also applies to DMs, where an agent that answers with only a silence
+  token then leaves the question unanswered.
 
 ### 2. Plugin settings
 
@@ -130,7 +149,7 @@ TYPESAFE_API_KEY=...
 | Key | Default | Description |
 | --- | --- | --- |
 | `mode` | `live` | `live`: reply when the classifier says so. `shadow`: classify and log, but never reply to un-mentioned messages (use it to tune `threshold`). `mention_only`: answer mentions and replies to the bot only; no classifier calls. |
-| `channels` | `[]` | Channels to manage. Each entry is a channel ID, `server_id/channel_id`, or a channel link (`https://discord.com/channels/<server>/<channel>`, from "Copy Link"). With a server, messages that claim another server get no reply. |
+| `channels` | `[]` | Channels to manage. Each entry is a channel ID, `server_id/channel_id`, a channel link (`https://discord.com/channels/<server>/<channel>`, from "Copy Link"), `server_id/*` (every channel in that server) or `*` (every channel). An entry with a server only works in that server, even when a wildcard is also listed. See [Discord adapter settings](#1-discord-adapter-settings) before using wildcards. |
 | `threshold` | `0.8` | Reply when the classifier probability is at or above this value (0 to 1). |
 | `assistant_name` | `""` | The name people use for the bot. Empty uses the bot's Discord display name. |
 | `assistant_role` | `assistant` | What the bot is, as told to the classifier, e.g. `office assistant` or `support bot for the infra team`. |
@@ -173,7 +192,9 @@ natural-conversation message_id=... decision=ambient reason=session-busy route=s
 
 ## Limitations
 
-- Only top-level messages in guild text channels are handled; threads and DMs are not.
+- Only top-level messages in guild text channels are handled; threads and DMs are not. The
+  adapter treats threads under a free-response channel as free-response too, so in those threads
+  the bot answers every message, as Hermes does without the plugin.
 - The busy guard relies on internal (non-public) Hermes gateway functions, so
   `hermes plugins validate` warns about private imports. If a Hermes update changes them, or
   plugins run with `plugins.isolation: host` (where the hook gets no live gateway), the guard

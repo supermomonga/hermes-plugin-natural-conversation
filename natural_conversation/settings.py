@@ -26,6 +26,8 @@ IGNORED = 'ignored'   # not a configured channel: the plugin stays out of the wa
 DENIED = 'denied'     # configured, but the server does not match: stay silent
 ALLOWED = 'allowed'
 
+WILDCARD = '*'
+
 DEFAULTS = {
     'mode': LIVE,
     'channels': (),
@@ -54,47 +56,89 @@ def _warn_once(message: str, *args) -> None:
 
 
 def parse_channel(entry) -> tuple[str, str | None] | None:
-    """``channel_id``, ``guild_id/channel_id`` or a ``https://discord.com/channels/<guild>/<channel>`` link."""
+    """Parse one ``channels`` entry into ``(channel, server)``.
+
+    Accepted forms: ``channel_id``, ``server_id/channel_id``, a channel link
+    (``https://discord.com/channels/<server>/<channel>``), ``server_id/*`` (every channel in that
+    server, returned as ``('*', server_id)``) and ``*`` (every channel, returned as ``('*', None)``).
+    """
     if isinstance(entry, int) and not isinstance(entry, bool):
         entry = str(entry)
     if not isinstance(entry, str):
         return None
     entry = entry.strip()
+    if entry == WILDCARD:
+        return WILDCARD, None
     match = _CHANNEL_URL.fullmatch(entry)
     if match:
         guild, channel = match.groups()
     else:
         guild, _, channel = entry.rpartition('/')
+    if channel == WILDCARD:
+        return (WILDCARD, guild) if valid_id(guild) else None
     if not valid_id(channel) or (guild and not valid_id(guild)):
         return None
     return channel, guild or None
 
 
-def parse_channels(value) -> Mapping[str, str | None]:
+@dataclass(frozen=True)
+class ChannelRules:
+    """Which Discord channels the plugin manages.
+
+    A channel listed on its own wins over the wildcards, so ``server_id/channel_id`` still
+    rejects that channel in another server even when ``*`` is also listed.
+    """
+
+    channels: Mapping[str, str | None] = field(default_factory=lambda: MappingProxyType({}))
+    servers: frozenset[str] = field(default_factory=frozenset)
+    every_channel: bool = False
+
+    def scope(self, chat_id, guild_id) -> str:
+        if not valid_id(chat_id):
+            return IGNORED
+        if chat_id in self.channels:
+            expected = self.channels[chat_id]
+            if expected is None:
+                return ALLOWED
+            return ALLOWED if valid_id(guild_id) and guild_id == expected else DENIED
+        if self.every_channel or (valid_id(guild_id) and guild_id in self.servers):
+            return ALLOWED
+        return IGNORED
+
+
+def parse_channels(value) -> ChannelRules:
     if value is None:
-        return MappingProxyType({})
+        return ChannelRules()
     if not isinstance(value, (list, tuple)):
         _warn_once('setting channels must be a list; no channel is enabled')
-        return MappingProxyType({})
+        return ChannelRules()
     channels: dict[str, str | None] = {}
+    servers: set[str] = set()
+    every_channel = False
     for entry in value:
         parsed = parse_channel(entry)
         if parsed is None:
             _warn_once('ignoring invalid channels entry %r', entry)
             continue
         channel, guild = parsed
+        if channel == WILDCARD:
+            if guild is None:
+                every_channel = True
+            else:
+                servers.add(guild)
+            continue
         if channel in channels and channels[channel] != guild:
             _warn_once('channel %s is listed with different servers; it is disabled', channel)
             channels[channel] = ''  # matches no server
             continue
         channels[channel] = guild
-    return MappingProxyType(channels)
+    return ChannelRules(MappingProxyType(channels), frozenset(servers), every_channel)
 
 
 @dataclass(frozen=True)
 class Settings:
     mode: str = LIVE
-    channels: Mapping[str, str | None] = field(default_factory=lambda: MappingProxyType({}))
+    channels: ChannelRules = field(default_factory=ChannelRules)
     threshold: float = 0.8
     assistant_name: str = ''
     assistant_role: str = 'assistant'
@@ -108,12 +152,7 @@ class Settings:
     bot_user_id: str | None = None
 
     def channel_scope(self, chat_id, guild_id) -> str:
-        if not valid_id(chat_id) or chat_id not in self.channels:
-            return IGNORED
-        expected = self.channels[chat_id]
-        if expected is None:
-            return ALLOWED
-        return ALLOWED if valid_id(guild_id) and guild_id == expected else DENIED
+        return self.channels.scope(chat_id, guild_id)
 
     def persona(self, discord_name: str = '') -> Persona:
         return Persona(name=self.assistant_name or discord_name, role=self.assistant_role,

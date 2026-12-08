@@ -1,5 +1,5 @@
 name: natural-conversation
-version: "0.1.0"
+version: "0.2.0"
 description: >-
   Lets a Hermes Discord bot join group-channel conversations naturally: it always answers
   mentions and replies to its own messages, and a classifier decides when an un-mentioned
@@ -26,9 +26,10 @@ config_schema:
     default: []
     label: Channels
     description: >-
-      Discord channels the plugin manages. Each entry is a channel ID, "server_id/channel_id"
-      or a channel link (https://discord.com/channels/<server>/<channel>). Entries with a server
-      only work in that server. Add the same channels to discord.free_response_channels.
+      Discord channels the plugin manages. Each entry is a channel ID, "server_id/channel_id",
+      a channel link (https://discord.com/channels/<server>/<channel>), "server_id/*" (every
+      channel in that server) or "*" (every channel). Entries with a server only work in that
+      server. Add the same channels to discord.free_response_channels ("*" for every channel).
   threshold:
     type: float
     default: 0.8

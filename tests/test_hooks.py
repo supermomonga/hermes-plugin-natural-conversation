@@ -73,6 +73,21 @@ def test_unmanaged_messages_pass_through(discord):
     assert discord.user_calls == 0
 
 
+@pytest.mark.parametrize('channels', [['*'], [f'{GUILD}/*']])
+def test_wildcard_channels_are_managed(discord, channels):
+    plugin = make_plugin(channels=channels, mode='mention_only')
+    mid = new_message(discord)
+    assert admit(plugin, mid, 'x', channel='110000000000000009') == {'action': 'handled'}
+    assert admit(plugin, mid, 'x', chat_type='dm') is None
+
+
+def test_server_wildcard_leaves_other_servers_alone(discord):
+    plugin = make_plugin(channels=[f'{GUILD}/*'])
+    mid = new_message(discord)
+    assert admit(plugin, mid, 'x', guild='100000000000000009') is None
+    assert discord.user_calls == 0
+
+
 def test_server_mismatch_is_silent(discord):
     plugin = make_plugin()
     mid = new_message(discord)
@@ -249,6 +264,12 @@ def test_busy_guard_respects_settings_and_fails_open(monkeypatch):
     assert make_plugin(channels=[]).on_pre_dispatch(event=busy_event(), gateway=FakeGateway()) is None
     monkeypatch.setitem(sys.modules, 'approval', None)  # internal API missing -> do not intercept
     assert make_plugin().on_pre_dispatch(event=busy_event(), gateway=FakeGateway()) is None
+
+
+@pytest.mark.parametrize('channels', [['*'], [f'{GUILD}/*']])
+def test_busy_guard_with_wildcard_channels(approval_modules, channels):
+    plugin = make_plugin(channels=channels)
+    assert plugin.on_pre_dispatch(event=busy_event(), gateway=FakeGateway())['action'] == 'skip'
 
 
 def test_busy_guard_uses_configured_bot_id(approval_modules):

@@ -14,8 +14,12 @@ def config(**values):
     (f'{GUILD}/{CHANNEL}', (CHANNEL, GUILD)),
     (f'https://discord.com/channels/{GUILD}/{CHANNEL}', (CHANNEL, GUILD)),
     (f'https://ptb.discord.com/channels/{GUILD}/{CHANNEL}/', (CHANNEL, GUILD)),
+    ('*', ('*', None)),
+    (f'{GUILD}/*', ('*', GUILD)),
     ('123', None),
     (f'bad/{CHANNEL}', None),
+    ('bad/*', None),
+    ('*/*', None),
     (True, None),
 ])
 def test_parse_channel(entry, expected):
@@ -25,7 +29,7 @@ def test_parse_channel(entry, expected):
 def test_defaults():
     loaded = s.load_settings(config())
     assert loaded.mode == s.LIVE
-    assert dict(loaded.channels) == {}
+    assert loaded.channels == s.ChannelRules()
     assert loaded.threshold == 0.8
     assert loaded.context_messages == 10
     assert loaded.busy_guard is True
@@ -56,7 +60,7 @@ def test_invalid_values_fall_back_to_safe_defaults():
     assert loaded.context_messages == 10
     assert loaded.busy_guard is True
     assert loaded.bot_user_id is None
-    assert dict(loaded.channels) == {}
+    assert loaded.channels == s.ChannelRules()
 
 
 def test_valid_values():
@@ -69,3 +73,25 @@ def test_valid_values():
     persona = loaded.persona('Discord Name')
     assert (persona.name, persona.role) == ('Sakura', 'office assistant')
     assert s.load_settings(config()).persona('Discord Name').name == 'Discord Name'
+
+
+def test_every_channel_wildcard():
+    loaded = s.load_settings(config(channels=['*']))
+    assert loaded.channel_scope(CHANNEL, GUILD) == s.ALLOWED
+    assert loaded.channel_scope('110000000000000009', '100000000000000009') == s.ALLOWED
+    assert loaded.channel_scope('not-an-id', GUILD) == s.IGNORED
+
+
+def test_server_wildcard():
+    loaded = s.load_settings(config(channels=[f'{GUILD}/*']))
+    assert loaded.channel_scope(CHANNEL, GUILD) == s.ALLOWED
+    assert loaded.channel_scope('110000000000000009', GUILD) == s.ALLOWED
+    assert loaded.channel_scope(CHANNEL, '100000000000000009') == s.IGNORED
+    assert loaded.channel_scope(CHANNEL, None) == s.IGNORED
+
+
+def test_explicit_server_pin_wins_over_wildcards():
+    other_guild = '100000000000000009'
+    loaded = s.load_settings(config(channels=['*', f'{other_guild}/*', f'{GUILD}/{CHANNEL}']))
+    assert loaded.channel_scope(CHANNEL, GUILD) == s.ALLOWED
+    assert loaded.channel_scope(CHANNEL, other_guild) == s.DENIED
