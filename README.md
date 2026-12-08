@@ -48,6 +48,17 @@ something unexpected, the message gets no reply.
 hermes plugins install supermomonga/hermes-plugin-natural-conversation/natural_conversation --enable
 ```
 
+In the Desktop app's "Install plugin" dialog, enter either the same
+`supermomonga/hermes-plugin-natural-conversation/natural_conversation` or this URL:
+
+```
+https://github.com/supermomonga/hermes-plugin-natural-conversation/tree/main/natural_conversation
+```
+
+A plain `https://github.com/<owner>/<repo>/natural_conversation` URL does not work: Hermes reads
+a subdirectory from a GitHub URL only after `/tree/<branch>/`, and otherwise tries to clone the
+whole URL as a repository.
+
 The plugin lives in the `natural_conversation/` directory of this repository; the rest of the
 repository is development tooling. Plugins are per profile: use `hermes -p <profile> plugins install ...`
 to install it into another profile.
