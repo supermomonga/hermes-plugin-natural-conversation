@@ -155,3 +155,36 @@ def test_wildcards_stay_on_their_platform():
     assert kokoroio_only.channel_scope(s.KOKOROIO, KOKORO_CHANNEL) == s.ALLOWED
     assert kokoroio_only.channel_scope(s.KOKOROIO, 'not-an-id') == s.IGNORED
     assert scope(kokoroio_only, CHANNEL, GUILD) == s.IGNORED
+
+
+def test_persona_names_from_settings_hermes_and_the_platform():
+    plain = s.load_settings(config())
+    persona = plain.persona('hermes_bot', 'オタクに優しいギャル', '# soul')
+    assert (persona.name, persona.aliases, persona.profile) == ('オタクに優しいギャル', ('hermes_bot',), '# soul')
+    assert plain.persona('hermes_bot').name == 'hermes_bot'
+    named = s.load_settings(config(assistant_name='ギャル')).persona('hermes_bot', 'オタクに優しいギャル')
+    assert (named.name, named.aliases) == ('ギャル', ('オタクに優しいギャル', 'hermes_bot'))
+    same = plain.persona('ギャル', 'ギャル')
+    assert (same.name, same.aliases) == ('ギャル', ())
+
+
+def test_soul_can_be_kept_from_the_classifier():
+    loaded = s.load_settings(config(soul_to_classifier=False))
+    assert loaded.persona('bot', 'Agent', '# soul').profile == ''
+    assert s.load_settings(config(soul_to_classifier='no')).soul_to_classifier is True
+
+
+@pytest.mark.parametrize('value', [None, []])
+def test_empty_channels_are_reported_once(caplog, value):
+    s._warned.discard(s.NO_CHANNELS)
+    with caplog.at_level('WARNING', logger='natural_conversation'):
+        assert dict(s.load_settings(config(channels=value)).channels) == {}
+        s.load_settings(config(channels=value))
+    assert [r.getMessage() for r in caplog.records].count('natural-conversation ' + s.NO_CHANNELS) == 1
+
+
+def test_configured_channels_are_not_reported(caplog):
+    s._warned.discard(s.NO_CHANNELS)
+    with caplog.at_level('WARNING', logger='natural_conversation'):
+        s.load_settings(config(channels=[CHANNEL]))
+    assert not caplog.records

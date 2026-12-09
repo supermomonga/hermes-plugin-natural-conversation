@@ -41,6 +41,7 @@ DEFAULTS = {
     'assistant_name': '',
     'assistant_role': 'assistant',
     'extra_instructions': '',
+    'soul_to_classifier': True,
     'classifier_model': DEFAULT_MODEL,
     'context_messages': MAX_HISTORY,
     'context_max_age_seconds': 3600,
@@ -142,9 +143,14 @@ class ChannelRules:
         return IGNORED
 
 
+NO_CHANNELS = ('setting channels is empty, so the plugin manages no channel and leaves every message alone; '
+               'list the channels to manage in plugins.entries.natural-conversation.settings.channels')
+
+
 def parse_channels(value) -> Mapping[str, ChannelRules]:
     """The ``channels`` setting as :class:`ChannelRules` per platform (platforms with no entry are left out)."""
-    if value is None:
+    if value is None or (isinstance(value, (list, tuple)) and not value):
+        _warn_once(NO_CHANNELS)
         return MappingProxyType({})
     if not isinstance(value, (list, tuple)):
         _warn_once('setting channels must be a list; no channel is enabled')
@@ -185,6 +191,7 @@ class Settings:
     assistant_name: str = ''
     assistant_role: str = 'assistant'
     extra_instructions: str = ''
+    soul_to_classifier: bool = True
     classifier_model: str = DEFAULT_MODEL
     context_messages: int = MAX_HISTORY
     context_max_age_seconds: int = 3600
@@ -198,10 +205,18 @@ class Settings:
         rules = self.channels.get(platform)
         return IGNORED if rules is None else rules.scope(chat_id, server_id, parent_id)
 
-    def persona(self, platform_name: str = '') -> Persona:
-        """``platform_name`` is the bot's name on the platform, used when ``assistant_name`` is empty."""
-        return Persona(name=self.assistant_name or platform_name, role=self.assistant_role,
-                       extra_instructions=self.extra_instructions)
+    def persona(self, platform_name: str = '', agent_name: str = '', soul: str = '') -> Persona:
+        """How the classifier knows the bot.
+
+        The name is ``assistant_name``, else the Hermes agent's name (``agent_name``), else the
+        bot's name on the platform (``platform_name``); the others become aliases. ``soul`` is
+        the agent's ``SOUL.md``, sent only with ``soul_to_classifier``.
+        """
+        names = [name for name in (self.assistant_name, agent_name, platform_name)
+                 if isinstance(name, str) and name.strip()]
+        return Persona(name=names[0] if names else '', role=self.assistant_role,
+                       extra_instructions=self.extra_instructions, aliases=tuple(names[1:]),
+                       profile=soul if self.soul_to_classifier else '')
 
 
 def _typed(get: Callable, key: str, kind, check=lambda value: True):
@@ -234,6 +249,7 @@ def load_settings(get_config: Callable) -> Settings:
         assistant_name=_typed(get_config, 'assistant_name', str),
         assistant_role=_typed(get_config, 'assistant_role', str),
         extra_instructions=_typed(get_config, 'extra_instructions', str),
+        soul_to_classifier=_typed(get_config, 'soul_to_classifier', bool),
         classifier_model=_typed(get_config, 'classifier_model', str, lambda v: bool(v.strip())).strip(),
         context_messages=_typed(get_config, 'context_messages', int, lambda v: 0 <= v <= MAX_HISTORY),
         context_max_age_seconds=_typed(get_config, 'context_max_age_seconds', int, lambda v: v > 0),

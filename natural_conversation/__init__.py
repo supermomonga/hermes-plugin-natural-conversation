@@ -15,7 +15,7 @@ import logging
 import time
 from collections import OrderedDict, deque
 
-from . import classifier, silence
+from . import agent_profile, classifier, silence
 from .core import (
     AMBIENT,
     DECISION_DEADLINE_MS,
@@ -38,6 +38,7 @@ __all__ = ['NaturalConversation', 'register']
 LOG = logging.getLogger('natural_conversation')
 NAME = 'natural-conversation'
 DEDUPE_SIZE = 2048
+PROFILE_TIMEOUT = 2.0
 
 AGENT = 'agent'
 SILENT = 'silent'
@@ -67,12 +68,14 @@ class NaturalConversation:
     """Hook callbacks plus the small amount of process-local state they share."""
 
     def __init__(self, get_config, *, secret=_secret, now_ms=_now_ms, monotonic=time.monotonic, platforms=None,
-                 turn_message=silence.turn_message):
+                 turn_message=silence.turn_message, read_agent_profile=agent_profile.read):
         self._get_config = get_config
         self._secret = secret
         self._now_ms = now_ms
         self._monotonic = monotonic
         self._turn_message = turn_message
+        self._read_agent_profile = read_agent_profile
+        self._logged_persona = None
         if platforms is None:
             platforms = (DiscordPlatform(secret=secret, now_ms=now_ms, monotonic=monotonic),
                          KokoroPlatform(secret=secret, now_ms=now_ms))
@@ -187,6 +190,7 @@ class NaturalConversation:
         refused = self._take_slot(key, settings.max_classifications_per_minute)
         if refused:
             return SILENT, AMBIENT, refused
+        persona = await self._persona(settings, found.bot_name)
         previous: list[dict] = []
         stage = 'context'
         try:
@@ -199,7 +203,7 @@ class NaturalConversation:
             stage = 'classifier'
             if self._now_ms() >= deadline:
                 raise TimeoutError('decision deadline passed')
-            score = await bounded(classifier.request_score, api_key, state, settings.persona(found.bot_name),
+            score = await bounded(classifier.request_score, api_key, state, persona,
                                   settings.classifier_model, timeout=classifier.CALL_TIMEOUT)
             if self._now_ms() >= deadline:
                 raise TimeoutError('decision deadline passed')
@@ -238,6 +242,20 @@ class NaturalConversation:
             return None
         LOG.info('%s platform=%s message_id=%s empty_reply=replaced route=silent', NAME, *turn)
         return silence.EMPTY_REPLACEMENT
+
+    async def _persona(self, settings: Settings, platform_name: str) -> classifier.Persona:
+        """How the classifier knows the bot: names from the settings, Hermes and the platform, and SOUL.md."""
+        try:
+            agent_name, soul = await bounded(self._read_agent_profile, timeout=PROFILE_TIMEOUT)
+        except Exception as exc:
+            LOG.warning('%s could not read the Hermes agent profile (%s)', NAME, failure_reason(exc))
+            agent_name, soul = '', ''
+        persona = settings.persona(platform_name, agent_name, soul)
+        described = (persona.name, persona.aliases, len(persona.profile))
+        if described != self._logged_persona:
+            self._logged_persona = described
+            LOG.info('%s classifier persona name=%r aliases=%r soul_chars=%d', NAME, *described)
+        return persona
 
     def _take_slot(self, key: str, per_minute: int) -> str | None:
         """Deduplicate and rate-limit classifier calls. Returns the refusal reason, if any."""
