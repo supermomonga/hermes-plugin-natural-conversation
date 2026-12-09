@@ -9,7 +9,9 @@ from __future__ import annotations
 import json
 import re
 from dataclasses import dataclass
-from urllib.request import HTTPRedirectHandler, Request, build_opener
+from urllib.request import Request, build_opener
+
+from .core import AMBIENT, EXPLICIT, MAX_HISTORY, REPLY, UNKNOWN, NoRedirect
 
 API_BASE = 'https://discord.com/api/v10'
 USER_AGENT = 'DiscordBot (https://github.com/NousResearch/hermes-agent, 1.0)'
@@ -17,16 +19,10 @@ DISCORD_EPOCH_MS = 1420070400000
 MAX_RESPONSE_BYTES = 1024 * 1024
 REQUEST_TIMEOUT = 2.0
 CALL_TIMEOUT = 2.5
-MAX_HISTORY = 10
 
 # Message types: https://discord.com/developers/docs/resources/message#message-object-message-types
 DEFAULT_MESSAGE = 0
 REPLY_MESSAGE = 19
-
-EXPLICIT = 'explicit'
-REPLY = 'reply'
-AMBIENT = 'ambient'
-UNKNOWN = 'unknown'
 
 _SNOWFLAKE = re.compile(r'[1-9][0-9]{16,19}')
 
@@ -38,13 +34,6 @@ def valid_id(value) -> bool:
 def snowflake_ms(value: str) -> int:
     """Creation time of a Discord snowflake in Unix milliseconds."""
     return (int(value) >> 22) + DISCORD_EPOCH_MS
-
-
-class NoRedirect(HTTPRedirectHandler):
-    """Refuse redirects so the Authorization header is only ever sent to Discord."""
-
-    def redirect_request(self, req, fp, code, msg, headers, newurl):
-        return None
 
 
 def _get_json(token: str, path: str, transport=None):

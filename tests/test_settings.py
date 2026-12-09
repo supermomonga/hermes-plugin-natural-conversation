@@ -8,6 +8,13 @@ def config(**values):
     return lambda key, default=None: values.get(key, default)
 
 
+KOKORO_CHANNEL = 'CHANNEL01'
+
+
+def scope(loaded, *args):
+    return loaded.channel_scope(s.DISCORD, *args)
+
+
 @pytest.mark.parametrize('entry, expected', [
     (CHANNEL, (CHANNEL, None)),
     (int(CHANNEL), (CHANNEL, None)),
@@ -16,20 +23,41 @@ def config(**values):
     (f'https://ptb.discord.com/channels/{GUILD}/{CHANNEL}/', (CHANNEL, GUILD)),
     ('*', ('*', None)),
     (f'{GUILD}/*', ('*', GUILD)),
+    (f'discord:{GUILD}/{CHANNEL}', (CHANNEL, GUILD)),
+    ('discord:*', ('*', None)),
     ('123', None),
     (f'bad/{CHANNEL}', None),
     ('bad/*', None),
     ('*/*', None),
     (True, None),
 ])
-def test_parse_channel(entry, expected):
-    assert s.parse_channel(entry) == expected
+def test_parse_discord_channel(entry, expected):
+    assert s.parse_channel(entry) == (None if expected is None else (s.DISCORD, *expected))
+
+
+@pytest.mark.parametrize('entry, expected', [
+    (f'kokoroio:{KOKORO_CHANNEL}', KOKORO_CHANNEL),
+    (f' kokoroio: {KOKORO_CHANNEL} ', KOKORO_CHANNEL),
+    (f'https://kokoro.io/channels/{KOKORO_CHANNEL}', KOKORO_CHANNEL),
+    (f'https://kokoro.io/channels/{KOKORO_CHANNEL}/', KOKORO_CHANNEL),
+    ('kokoroio:*', '*'),
+    ('kokoroio:channel01', None),
+    ('kokoroio:SHORT', None),
+    (f'kokoroio:{GUILD}/*', None),
+    ('kokoroio:', None),
+])
+def test_parse_kokoroio_channel(entry, expected):
+    assert s.parse_channel(entry) == (None if expected is None else (s.KOKOROIO, expected, None))
+
+
+def test_unknown_platform_prefix_is_invalid():
+    assert s.parse_channel(f'slack:{CHANNEL}') is None
 
 
 def test_defaults():
     loaded = s.load_settings(config())
     assert loaded.mode == s.LIVE
-    assert loaded.channels == s.ChannelRules()
+    assert dict(loaded.channels) == {}
     assert loaded.threshold == 0.8
     assert loaded.context_messages == 10
     assert loaded.busy_guard is True
@@ -40,16 +68,16 @@ def test_defaults():
 def test_channel_scope():
     other = '110000000000000002'
     loaded = s.load_settings(config(channels=[f'{GUILD}/{CHANNEL}', other]))
-    assert loaded.channel_scope(CHANNEL, GUILD) == s.ALLOWED
-    assert loaded.channel_scope(CHANNEL, '100000000000000002') == s.DENIED
-    assert loaded.channel_scope(CHANNEL, None) == s.DENIED
-    assert loaded.channel_scope(other, None) == s.ALLOWED
-    assert loaded.channel_scope('110000000000000003', GUILD) == s.IGNORED
+    assert scope(loaded, CHANNEL, GUILD) == s.ALLOWED
+    assert scope(loaded, CHANNEL, '100000000000000002') == s.DENIED
+    assert scope(loaded, CHANNEL, None) == s.DENIED
+    assert scope(loaded, other, None) == s.ALLOWED
+    assert scope(loaded, '110000000000000003', GUILD) == s.IGNORED
 
 
 def test_conflicting_channel_entries_are_denied():
     loaded = s.load_settings(config(channels=[f'{GUILD}/{CHANNEL}', CHANNEL]))
-    assert loaded.channel_scope(CHANNEL, GUILD) == s.DENIED
+    assert scope(loaded, CHANNEL, GUILD) == s.DENIED
 
 
 def test_invalid_values_fall_back_to_safe_defaults():
@@ -60,7 +88,7 @@ def test_invalid_values_fall_back_to_safe_defaults():
     assert loaded.context_messages == 10
     assert loaded.busy_guard is True
     assert loaded.bot_user_id is None
-    assert loaded.channels == s.ChannelRules()
+    assert dict(loaded.channels) == {}
 
 
 def test_valid_values():
@@ -77,34 +105,53 @@ def test_valid_values():
 
 def test_every_channel_wildcard():
     loaded = s.load_settings(config(channels=['*']))
-    assert loaded.channel_scope(CHANNEL, GUILD) == s.ALLOWED
-    assert loaded.channel_scope('110000000000000009', '100000000000000009') == s.ALLOWED
-    assert loaded.channel_scope('not-an-id', GUILD) == s.IGNORED
+    assert scope(loaded, CHANNEL, GUILD) == s.ALLOWED
+    assert scope(loaded, '110000000000000009', '100000000000000009') == s.ALLOWED
+    assert scope(loaded, 'not-an-id', GUILD) == s.IGNORED
 
 
 def test_server_wildcard():
     loaded = s.load_settings(config(channels=[f'{GUILD}/*']))
-    assert loaded.channel_scope(CHANNEL, GUILD) == s.ALLOWED
-    assert loaded.channel_scope('110000000000000009', GUILD) == s.ALLOWED
-    assert loaded.channel_scope(CHANNEL, '100000000000000009') == s.IGNORED
-    assert loaded.channel_scope(CHANNEL, None) == s.IGNORED
+    assert scope(loaded, CHANNEL, GUILD) == s.ALLOWED
+    assert scope(loaded, '110000000000000009', GUILD) == s.ALLOWED
+    assert scope(loaded, CHANNEL, '100000000000000009') == s.IGNORED
+    assert scope(loaded, CHANNEL, None) == s.IGNORED
 
 
 def test_explicit_server_pin_wins_over_wildcards():
     other_guild = '100000000000000009'
     loaded = s.load_settings(config(channels=['*', f'{other_guild}/*', f'{GUILD}/{CHANNEL}']))
-    assert loaded.channel_scope(CHANNEL, GUILD) == s.ALLOWED
-    assert loaded.channel_scope(CHANNEL, other_guild) == s.DENIED
+    assert scope(loaded, CHANNEL, GUILD) == s.ALLOWED
+    assert scope(loaded, CHANNEL, other_guild) == s.DENIED
 
 
 def test_threads_follow_their_parent_channel():
     thread, other_guild = '120000000000000001', '100000000000000009'
     loaded = s.load_settings(config(channels=[f'{GUILD}/{CHANNEL}']))
-    assert loaded.channel_scope(thread, GUILD, CHANNEL) == s.ALLOWED
-    assert loaded.channel_scope(thread, other_guild, CHANNEL) == s.DENIED
-    assert loaded.channel_scope(thread, GUILD, '110000000000000009') == s.IGNORED
-    assert loaded.channel_scope(thread, GUILD) == s.IGNORED
+    assert scope(loaded, thread, GUILD, CHANNEL) == s.ALLOWED
+    assert scope(loaded, thread, other_guild, CHANNEL) == s.DENIED
+    assert scope(loaded, thread, GUILD, '110000000000000009') == s.IGNORED
+    assert scope(loaded, thread, GUILD) == s.IGNORED
     listed = s.load_settings(config(channels=[thread]))
-    assert listed.channel_scope(thread, GUILD, '110000000000000009') == s.ALLOWED
+    assert scope(listed, thread, GUILD, '110000000000000009') == s.ALLOWED
     pinned = s.load_settings(config(channels=['*', f'{other_guild}/{CHANNEL}']))
-    assert pinned.channel_scope(thread, GUILD, CHANNEL) == s.DENIED
+    assert scope(pinned, thread, GUILD, CHANNEL) == s.DENIED
+
+
+def test_kokoroio_channels():
+    other = 'CHANNEL02'
+    loaded = s.load_settings(config(channels=[f'{GUILD}/{CHANNEL}', f'kokoroio:{KOKORO_CHANNEL}']))
+    assert loaded.channel_scope(s.KOKOROIO, KOKORO_CHANNEL) == s.ALLOWED
+    assert loaded.channel_scope(s.KOKOROIO, other) == s.IGNORED
+    assert loaded.channel_scope(s.KOKOROIO, CHANNEL) == s.IGNORED
+    assert loaded.channel_scope(s.DISCORD, KOKORO_CHANNEL, GUILD) == s.IGNORED
+    assert loaded.channel_scope('telegram', KOKORO_CHANNEL) == s.IGNORED
+
+
+def test_wildcards_stay_on_their_platform():
+    discord_only = s.load_settings(config(channels=['*']))
+    assert discord_only.channel_scope(s.KOKOROIO, KOKORO_CHANNEL) == s.IGNORED
+    kokoroio_only = s.load_settings(config(channels=['kokoroio:*']))
+    assert kokoroio_only.channel_scope(s.KOKOROIO, KOKORO_CHANNEL) == s.ALLOWED
+    assert kokoroio_only.channel_scope(s.KOKOROIO, 'not-an-id') == s.IGNORED
+    assert scope(kokoroio_only, CHANNEL, GUILD) == s.IGNORED

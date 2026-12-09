@@ -10,8 +10,7 @@ import re
 from dataclasses import dataclass
 from urllib.request import Request, build_opener
 
-from .context import MAX_TEXT_LENGTH
-from .discord_api import MAX_HISTORY, NoRedirect
+from .core import MAX_HISTORY, MAX_TEXT_LENGTH, NoRedirect
 
 ENDPOINT = 'https://api.typesafe.ai/v1/systemone'
 API_KEY_ENV = 'TYPESAFE_API_KEY'
@@ -40,7 +39,7 @@ class Persona:
     """How the instructions refer to the assistant.
 
     ``role`` describes what the assistant is (``office assistant``); ``name`` is what people
-    call it in the chat (usually the bot's Discord name).
+    call it in the chat (usually the bot's name on the platform).
     """
 
     name: str = ''

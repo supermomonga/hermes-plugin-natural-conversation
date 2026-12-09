@@ -8,14 +8,8 @@ from __future__ import annotations
 
 import re
 
-from .discord_api import DEFAULT_MESSAGE, MAX_HISTORY, REPLY_MESSAGE, snowflake_ms, valid_id
-
-MAX_TEXT_LENGTH = 500
-# A message older than this when it reaches the plugin (a replay after a restart, a long
-# queue) is no longer worth a reply.
-CURRENT_MAX_AGE_MS = 120_000
-# Allowed clock skew for "future" messages, and the time budget for the whole decision.
-DECISION_DEADLINE_MS = 12_000
+from .core import CURRENT_MAX_AGE_MS, DECISION_DEADLINE_MS, MAX_HISTORY, MAX_TEXT_LENGTH
+from .discord_api import DEFAULT_MESSAGE, REPLY_MESSAGE, snowflake_ms, valid_id
 
 _MENTION_TOKEN = re.compile(r'<(?:@|#)[!&]?\d+>')
 

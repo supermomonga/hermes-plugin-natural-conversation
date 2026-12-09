@@ -1,17 +1,22 @@
 # natural-conversation
 
-A [Hermes Agent](https://github.com/NousResearch/hermes-agent) plugin that lets a Discord bot
-take part in group-channel conversations the way a person would: it answers when it is
-mentioned or replied to, and otherwise only speaks up when the message is actually meant for it.
+A [Hermes Agent](https://github.com/NousResearch/hermes-agent) plugin that lets a bot take part
+in group-channel conversations the way a person would: it answers when it is mentioned or
+replied to, and otherwise only speaks up when the message is actually meant for it.
 
-In the channels you configure, and in threads and forum posts under them:
+Supported chat platforms:
+
+- **Discord**, with the Discord adapter that ships with Hermes.
+- **kokoro.io**, with the [kokoro.io adapter plugin](https://github.com/supermomonga/hermes-plugin-kokoroio-adapter).
+
+In the channels you configure (on Discord also in threads and forum posts under them):
 
 | Message | What happens |
 | --- | --- |
 | Mentions the bot (`@bot ...`) | The normal Hermes agent turn runs. |
 | A Discord reply to one of the bot's messages | Same as a mention (can be turned off). |
 | Any other plain text message | A classifier reads it with the recent conversation and decides whether the bot is being addressed. Only then does the agent turn run. |
-| Anything that can't be judged safely (attachments, embeds, other people's mentions, replies to humans, edited/merged text, stale messages) | Consumed silently. |
+| Anything that can't be judged safely (attachments and images, embeds, other people's mentions, replies to humans, edited/merged text, stale messages) | Consumed silently. |
 
 Messages in other channels (and their threads) and DMs are left alone, so the rest of the gateway
 behaves as before.
@@ -20,13 +25,20 @@ behaves as before.
 
 The plugin uses two gateway hooks:
 
-- **`post_gateway_admission`** decides each admitted message in a configured channel. It
-  fetches the message from the Discord API to tell a real mention from text that only looks
-  like one, then either lets the agent turn run or consumes the message silently.
-- **`pre_gateway_dispatch`** (busy guard) drops plain un-mentioned messages while the bot is
-  already running a turn in that channel. Without it the gateway would pass them to the
-  running turn as follow-up input before the classifier sees them. Mentions, replies,
-  commands and answers to pending approval/clarify prompts still go through.
+- **`post_gateway_admission`** decides each admitted message in a configured channel: it either
+  lets the agent turn run or consumes the message silently. The gateway's text has the bot's
+  mention removed and may be merged with other messages, so the decision reads the platform's
+  own copy of the message:
+  - **Discord**: fetched from the Discord API, which also tells a real mention from text that
+    only looks like one. The earlier messages for the classifier come from the API too.
+  - **kokoro.io**: kokoro.io bots cannot read a single message through the API, so the plugin
+    uses the message the adapter received over the bot WebSocket, which `pre_gateway_dispatch`
+    keeps until the decision. The earlier messages come from the bot message history API
+    (`GET /api/v1/bot/channels/{channel_id}/messages`) with the bot's access token.
+- **`pre_gateway_dispatch`** keeps that kokoro.io message, and runs the busy guard: it drops plain
+  un-mentioned messages while the bot is already running a turn in that channel. Without it the
+  gateway would pass them to the running turn as follow-up input before the classifier sees them.
+  Mentions, replies, commands and answers to pending approval/clarify prompts still go through.
 
 The reply decision comes from the [TypeSafe](https://typesafe.ai) classifier API
 (`jev-latest` by default), which returns the probability that the assistant should reply. The
@@ -37,9 +49,12 @@ something unexpected, the message gets no reply.
 
 ## Requirements
 
-- Hermes Agent with the Discord gateway set up (`DISCORD_BOT_TOKEN`).
-- The Discord adapter set up so that the managed channels need no mention, and (recommended) so
-  that the agent may stay silent there. See [Discord adapter settings](#1-discord-adapter-settings).
+- Hermes Agent with the gateway for your platform set up:
+  - Discord: `DISCORD_BOT_TOKEN`, and the Discord adapter set up so that the managed channels
+    need no mention and (recommended) the agent may stay silent there. See
+    [Discord adapter settings](#discord).
+  - kokoro.io: the kokoro.io adapter plugin (`KOKOROIO_ACCESS_TOKEN`) with the bot's screen
+    name set, and the managed channels free-response. See [kokoro.io adapter settings](#kokoroio).
 - A TypeSafe API key in `TYPESAFE_API_KEY` for the `live` and `shadow` modes.
 
 ## Install
@@ -74,10 +89,14 @@ profile.
 
 ## Configure
 
-### 1. Discord adapter settings
+### 1. Adapter settings
 
-These go in the profile's `config.yaml`, outside the plugin's own settings. Restart the gateway
+These belong to the platform adapter, outside the plugin's own settings. Restart the gateway
 after changing them.
+
+#### Discord
+
+These go in the profile's `config.yaml`.
 
 For specific channels:
 
@@ -121,6 +140,43 @@ discord:
   `discord.allow_silence` also applies to DMs, where an agent that answers with only a silence
   token then leaves the question unanswered.
 
+#### kokoro.io
+
+In the profile's `.env` (or the adapter's Desktop settings page, or the `kokoroio:` block in
+`config.yaml`; see the [adapter's README](https://github.com/supermomonga/hermes-plugin-kokoroio-adapter#configure)):
+
+```bash
+KOKOROIO_ACCESS_TOKEN=...                      # the adapter's bot token, already set
+KOKOROIO_BOT_SCREEN_NAME=hermes                # required
+KOKOROIO_FREE_RESPONSE_CHANNELS=XXXXXXXXX      # required: the managed channels, or "*"
+```
+
+and, recommended, in `config.yaml`:
+
+```yaml
+kokoroio:
+  channel_overrides:
+    "XXXXXXXXX":
+      allow_silence: true
+```
+
+- **`KOKOROIO_ACCESS_TOKEN`.** The plugin reads the earlier messages with the adapter's bot
+  token, from the server in `KOKOROIO_URL` (`https://kokoro.io` by default), like the adapter.
+- **`KOKOROIO_BOT_SCREEN_NAME` (required).** The plugin needs the bot's screen name to tell when
+  the bot is mentioned, and reads it from the same places the adapter does: this variable, then
+  `kokoroio.bot_screen_name` in `config.yaml`, then the adapter's Desktop settings page. Unlike
+  the adapter, the plugin cannot learn the name from the bot's own posts. Without it, messages
+  in managed kokoro.io channels get no reply.
+- **`KOKOROIO_FREE_RESPONSE_CHANNELS` (required).** By default the adapter drops channel
+  messages that don't mention the bot, so the plugin never sees them. List every managed channel
+  here, or use `*` with `kokoroio:*` in the plugin's `channels`. kokoro.io has no servers, so `*`
+  is just every channel the bot is in.
+- **Leave `KOKOROIO_REQUIRE_MENTION` at its default `true`.** Setting it to `false` makes every
+  channel free-response, and the bot answers every message in the channels the plugin does not
+  manage.
+- **`allow_silence: true` (recommended)** works as described for Discord above. kokoro.io
+  channel IDs are the `XXXXXXXXX` in `https://kokoro.io/channels/XXXXXXXXX`.
+
 ### 2. Plugin settings
 
 Settings live under `plugins.entries.natural-conversation.settings` in the profile's
@@ -135,6 +191,7 @@ plugins:
         mode: live
         channels:
           - https://discord.com/channels/111111111111111111/222222222222222222
+          - https://kokoro.io/channels/XXXXXXXXX
         assistant_role: office assistant
 ```
 
@@ -150,16 +207,16 @@ TYPESAFE_API_KEY=...
 | Key | Default | Description |
 | --- | --- | --- |
 | `mode` | `live` | `live`: reply when the classifier says so. `shadow`: classify and log, but never reply to un-mentioned messages (use it to tune `threshold`). `mention_only`: answer mentions and replies to the bot only; no classifier calls. |
-| `channels` | `[]` | Channels to manage. Each entry is a channel ID, `server_id/channel_id`, a channel link (`https://discord.com/channels/<server>/<channel>`, from "Copy Link"), `server_id/*` (every channel in that server) or `*` (every channel). Threads and forum posts follow their parent channel. An entry with a server only works in that server, even when a wildcard is also listed. See [Discord adapter settings](#1-discord-adapter-settings) before using wildcards. |
+| `channels` | `[]` | Channels to manage. **Discord**: a channel ID, `server_id/channel_id`, a channel link (`https://discord.com/channels/<server>/<channel>`, from "Copy Link"), `server_id/*` (every channel in that server) or `*` (every Discord channel), optionally prefixed with `discord:`. Threads and forum posts follow their parent channel. An entry with a server only works in that server, even when a wildcard is also listed. See [Discord adapter settings](#discord) before using wildcards. **kokoro.io**: `kokoroio:<channel_id>`, a channel link (`https://kokoro.io/channels/<channel_id>`) or `kokoroio:*` (every kokoro.io channel). Channel names are not accepted. |
 | `threshold` | `0.8` | Reply when the classifier probability is at or above this value (0 to 1). |
-| `assistant_name` | `""` | The name people use for the bot. Empty uses the bot's Discord display name. |
+| `assistant_name` | `""` | The name people use for the bot. Empty uses the bot's Discord display name, or its kokoro.io screen name. |
 | `assistant_role` | `assistant` | What the bot is, as told to the classifier, e.g. `office assistant` or `support bot for the infra team`. |
 | `extra_instructions` | `""` | Text appended to the classifier instructions, e.g. `This channel is for IT support. The chat is in Japanese.` |
 | `classifier_model` | `jev-latest` | TypeSafe model to use. |
 | `context_messages` | `10` | How many earlier messages (0 to 10) the classifier sees. `0` sends the message alone. |
 | `context_max_age_seconds` | `3600` | Earlier messages older than this are left out of the context. |
 | `max_classifications_per_minute` | `60` | Upper bound on classifier requests. Messages over the limit get no reply. |
-| `reply_counts_as_mention` | `true` | Treat a Discord reply to the bot's message like a mention. |
+| `reply_counts_as_mention` | `true` | Treat a Discord reply to the bot's message like a mention. kokoro.io has no replies. |
 | `busy_guard` | `true` | Enable the busy guard described above. |
 | `bot_user_id` | `""` | The bot's Discord user ID. Detected from `DISCORD_BOT_TOKEN` when empty. |
 | `typesafe_api_key` | – | Secret stored as `TYPESAFE_API_KEY`. |
@@ -172,9 +229,14 @@ to `mention_only` so a typo never makes the bot reply to everything.
 - **Discord API** (with the bot token): the bot's own user (`/users/@me`, once), the message
   being decided, and up to `context_messages` messages before it. Read-only, 2 second
   timeout, redirects refused.
+- **kokoro.io API** (with the bot token): up to `context_messages` messages before the message
+  being decided (`GET /api/v1/bot/channels/{channel_id}/messages`). Read-only, 2 second timeout,
+  redirects refused. The message itself is not fetched: the plugin reads the one the adapter
+  received and keeps a few of its fields in memory (the author's profile ID, the text, when it
+  was posted, whether it has images) until it is decided, for at most the last 1024 messages.
 - **TypeSafe API**: the text of the message, the text of the selected earlier messages, and the
   classifier instructions (which include `assistant_name` and `assistant_role`). Speakers are
-  replaced with `assistant`, `current_author` and `participant_N`; no Discord user IDs, names or
+  replaced with `assistant`, `current_author` and `participant_N`; no user IDs, names or
   attachments are sent. Messages that mention someone are left out of the context.
 - **Logs**: message IDs, decisions, reasons and scores. No message text.
 
@@ -182,14 +244,14 @@ to `mention_only` so a typo never makes the bot reply to everything.
 
 ```
 natural-conversation message_id=... score=0.9312 threshold=0.80 context_count=4 would_reply=True
-natural-conversation message_id=... decision=ambient reason=classifier-reply mode=live route=agent
-natural-conversation message_id=... decision=explicit reason=mention mode=live route=agent
-natural-conversation message_id=... decision=ambient reason=session-busy route=skip
+natural-conversation platform=discord message_id=... decision=ambient reason=classifier-reply mode=live route=agent
+natural-conversation platform=kokoroio message_id=... decision=explicit reason=mention mode=live route=agent
+natural-conversation platform=discord message_id=... decision=ambient reason=session-busy route=skip
 ```
 
 `reason` tells why a message was or was not answered (`classifier-silent`,
 `shadow-would-reply`, `not-classifiable`, `rate-limited`, `missing-classifier-key`,
-`fetch-http-403`, `classifier-timeout`, ...).
+`fetch-http-403`, `classifier-timeout`, `bot-identity-unavailable`, `message-not-observed`, ...).
 
 ## Limitations
 
@@ -197,10 +259,19 @@ natural-conversation message_id=... decision=ambient reason=session-busy route=s
   itself is listed in `channels`).
 - In a thread started from a channel message, that starting message is not part of the
   classifier's context; the thread's own messages are.
+- The kokoro.io context needs the bot message history API. A kokoro.io server without it answers
+  404, and messages that go to the classifier get no reply (`context-http-404`); set
+  `context_messages: 0` for such a server.
+- On kokoro.io the decision needs the message the adapter received, which the plugin reads in
+  `pre_gateway_dispatch`. A message admitted without passing through that hook (which should not
+  happen) gets no reply (`message-not-observed`).
 - The busy guard relies on internal (non-public) Hermes gateway functions, so
   `hermes plugins validate` warns about private imports. If a Hermes update changes them, or
   plugins run with `plugins.isolation: host` (where the hook gets no live gateway), the guard
   logs `busy guard unavailable` once and stops intercepting; everything else keeps working.
+- To find the kokoro.io bot's screen name in `config.yaml`, the plugin reads the Hermes config
+  with `hermes_cli.config.load_config_readonly`, which is not a documented plugin API. If a
+  Hermes update changes it, `KOKOROIO_BOT_SCREEN_NAME` in `.env` still works.
 - While the busy guard drops a message, that message is never classified, even if it was
   meant for the bot.
 

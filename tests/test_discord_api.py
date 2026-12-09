@@ -1,5 +1,6 @@
 import pytest
 
+from natural_conversation import core
 from natural_conversation import discord_api as api
 from tests.helpers import BOT, CHANNEL, USER, FakeTransport, message, snowflake
 
@@ -43,7 +44,7 @@ def test_response_size_cap():
 
 
 def test_redirects_are_refused():
-    assert api.NoRedirect().redirect_request(None, None, 302, 'Found', {}, 'https://evil.example') is None
+    assert core.NoRedirect().redirect_request(None, None, 302, 'Found', {}, 'https://evil.example') is None
 
 
 def test_parse_bot_identity():
@@ -56,15 +57,15 @@ def test_parse_bot_identity():
 def test_classify_explicit_mention():
     mid = snowflake(1_700_000_000_000)
     data = message(mid, content=f'<@{BOT}> help', mentions=[{'id': BOT}])
-    assert api.classify_mention(data, CHANNEL, mid, BOT) == api.EXPLICIT
+    assert api.classify_mention(data, CHANNEL, mid, BOT) == core.EXPLICIT
     data = message(mid, content=f'<@!{BOT}> help', mentions=[{'id': BOT}])
-    assert api.classify_mention(data, CHANNEL, mid, BOT) == api.EXPLICIT
+    assert api.classify_mention(data, CHANNEL, mid, BOT) == core.EXPLICIT
 
 
 def test_classify_inline_mention_without_metadata_is_unknown():
     mid = snowflake(1_700_000_000_000)
     data = message(mid, content=f'`<@{BOT}>` in code', mentions=[])
-    assert api.classify_mention(data, CHANNEL, mid, BOT) == api.UNKNOWN
+    assert api.classify_mention(data, CHANNEL, mid, BOT) == core.UNKNOWN
 
 
 def test_classify_reply_to_bot():
@@ -73,14 +74,14 @@ def test_classify_reply_to_bot():
     data = message(mid, content='thanks, and one more thing', type=19, mentions=[{'id': BOT}],
                    message_reference={'channel_id': CHANNEL, 'message_id': ref},
                    referenced_message=message(ref, author=BOT, bot=True))
-    assert api.classify_mention(data, CHANNEL, mid, BOT) == api.REPLY
+    assert api.classify_mention(data, CHANNEL, mid, BOT) == core.REPLY
     data['referenced_message'] = message(ref, author=USER)
-    assert api.classify_mention(data, CHANNEL, mid, BOT) == api.AMBIENT
+    assert api.classify_mention(data, CHANNEL, mid, BOT) == core.AMBIENT
 
 
 def test_classify_ambient_and_unknown():
     mid = snowflake(1_700_000_000_000)
-    assert api.classify_mention(message(mid), CHANNEL, mid, BOT) == api.AMBIENT
-    assert api.classify_mention(message(mid, content='  '), CHANNEL, mid, BOT) == api.UNKNOWN
-    assert api.classify_mention(message(mid), CHANNEL, snowflake(1_700_000_000_001), BOT) == api.UNKNOWN
-    assert api.classify_mention(None, CHANNEL, mid, BOT) == api.UNKNOWN
+    assert api.classify_mention(message(mid), CHANNEL, mid, BOT) == core.AMBIENT
+    assert api.classify_mention(message(mid, content='  '), CHANNEL, mid, BOT) == core.UNKNOWN
+    assert api.classify_mention(message(mid), CHANNEL, snowflake(1_700_000_000_001), BOT) == core.UNKNOWN
+    assert api.classify_mention(None, CHANNEL, mid, BOT) == core.UNKNOWN

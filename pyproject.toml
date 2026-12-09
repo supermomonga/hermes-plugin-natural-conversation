@@ -1,7 +1,7 @@
 [project]
 name = "hermes-plugin-natural-conversation"
-version = "0.3.0"
-description = "Hermes plugin that lets a Discord bot join group conversations naturally"
+version = "0.4.0"
+description = "Hermes plugin that lets a Discord or kokoro.io bot join group conversations naturally"
 readme = "README.md"
 authors = [
     { name = "supermomonga", email = "377137+supermomonga@users.noreply.github.com" }

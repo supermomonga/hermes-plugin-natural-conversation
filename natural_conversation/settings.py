@@ -12,8 +12,9 @@ from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
 from types import MappingProxyType
 
+from . import discord_api, kokoroio
 from .classifier import DEFAULT_MODEL, Persona
-from .discord_api import MAX_HISTORY, valid_id
+from .core import MAX_HISTORY
 
 LOG = logging.getLogger('natural_conversation')
 
@@ -27,6 +28,11 @@ DENIED = 'denied'     # configured, but the server does not match: stay silent
 ALLOWED = 'allowed'
 
 WILDCARD = '*'
+
+DISCORD = 'discord'
+KOKOROIO = kokoroio.NAME
+# How each platform's channel IDs look. Entries without a platform prefix are Discord entries.
+CHANNEL_IDS = {DISCORD: discord_api.valid_id, KOKOROIO: kokoroio.valid_channel_id}
 
 DEFAULTS = {
     'mode': LIVE,
@@ -44,7 +50,8 @@ DEFAULTS = {
     'bot_user_id': '',
 }
 
-_CHANNEL_URL = re.compile(r'https://(?:(?:ptb|canary)\.)?discord(?:app)?\.com/channels/([0-9]+)/([0-9]+)/?')
+_DISCORD_URL = re.compile(r'https://(?:(?:ptb|canary)\.)?discord(?:app)?\.com/channels/([0-9]+)/([0-9]+)/?')
+_KOKOROIO_URL = re.compile(r'https://kokoro\.io/channels/([A-Za-z0-9]+)/?')
 _warned: set[str] = set()
 
 
@@ -55,25 +62,15 @@ def _warn_once(message: str, *args) -> None:
         LOG.warning('natural-conversation ' + message, *args)
 
 
-def parse_channel(entry) -> tuple[str, str | None] | None:
-    """Parse one ``channels`` entry into ``(channel, server)``.
-
-    Accepted forms: ``channel_id``, ``server_id/channel_id``, a channel link
-    (``https://discord.com/channels/<server>/<channel>``), ``server_id/*`` (every channel in that
-    server, returned as ``('*', server_id)``) and ``*`` (every channel, returned as ``('*', None)``).
-    """
-    if isinstance(entry, int) and not isinstance(entry, bool):
-        entry = str(entry)
-    if not isinstance(entry, str):
-        return None
-    entry = entry.strip()
+def _discord_channel(entry: str) -> tuple[str, str | None] | None:
     if entry == WILDCARD:
         return WILDCARD, None
-    match = _CHANNEL_URL.fullmatch(entry)
+    match = _DISCORD_URL.fullmatch(entry)
     if match:
         guild, channel = match.groups()
     else:
         guild, _, channel = entry.rpartition('/')
+    valid_id = discord_api.valid_id
     if channel == WILDCARD:
         return (WILDCARD, guild) if valid_id(guild) else None
     if not valid_id(channel) or (guild and not valid_id(guild)):
@@ -81,20 +78,56 @@ def parse_channel(entry) -> tuple[str, str | None] | None:
     return channel, guild or None
 
 
+def _kokoroio_channel(entry: str) -> tuple[str, None] | None:
+    match = _KOKOROIO_URL.fullmatch(entry)
+    channel = match.group(1) if match else entry
+    if channel == WILDCARD or kokoroio.valid_channel_id(channel):
+        return channel, None
+    return None
+
+
+_CHANNEL_PARSERS = {DISCORD: _discord_channel, KOKOROIO: _kokoroio_channel}
+
+
+def parse_channel(entry) -> tuple[str, str, str | None] | None:
+    """Parse one ``channels`` entry into ``(platform, channel, server)``.
+
+    Discord: ``channel_id``, ``server_id/channel_id``, a channel link
+    (``https://discord.com/channels/<server>/<channel>``), ``server_id/*`` (every channel in that
+    server, returned as ``('*', server_id)``) and ``*`` (every channel, returned as ``('*', None)``),
+    optionally prefixed with ``discord:``.
+
+    kokoro.io: ``kokoroio:<channel_id>``, ``kokoroio:*`` and a channel link
+    (``https://kokoro.io/channels/<channel>``). kokoro.io has no servers.
+    """
+    if isinstance(entry, int) and not isinstance(entry, bool):
+        entry = str(entry)
+    if not isinstance(entry, str):
+        return None
+    entry = entry.strip()
+    platform, sep, rest = entry.partition(':')
+    if not sep or platform not in _CHANNEL_PARSERS:
+        platform, rest = (KOKOROIO, entry) if _KOKOROIO_URL.fullmatch(entry) else (DISCORD, entry)
+    parsed = _CHANNEL_PARSERS[platform](rest.strip())
+    return None if parsed is None else (platform, *parsed)
+
+
 @dataclass(frozen=True)
 class ChannelRules:
-    """Which Discord channels the plugin manages.
+    """Which channels of one platform the plugin manages.
 
     A thread follows its parent channel unless the thread itself is listed. A channel listed on
     its own wins over the wildcards, so ``server_id/channel_id`` still rejects that channel in
     another server even when ``*`` is also listed.
     """
 
+    platform: str = DISCORD
     channels: Mapping[str, str | None] = field(default_factory=lambda: MappingProxyType({}))
     servers: frozenset[str] = field(default_factory=frozenset)
     every_channel: bool = False
 
-    def scope(self, chat_id, guild_id, parent_id=None) -> str:
+    def scope(self, chat_id, guild_id=None, parent_id=None) -> str:
+        valid_id = CHANNEL_IDS[self.platform]
         if not valid_id(chat_id):
             return IGNORED
         for channel in (chat_id, parent_id):
@@ -102,45 +135,52 @@ class ChannelRules:
                 expected = self.channels[channel]
                 if expected is None:
                     return ALLOWED
-                return ALLOWED if valid_id(guild_id) and guild_id == expected else DENIED
-        if self.every_channel or (valid_id(guild_id) and guild_id in self.servers):
+                # ``expected`` is a server ID checked by the parser, or '' for a conflicting entry.
+                return ALLOWED if expected and guild_id == expected else DENIED
+        if self.every_channel or (isinstance(guild_id, str) and guild_id in self.servers):
             return ALLOWED
         return IGNORED
 
 
-def parse_channels(value) -> ChannelRules:
+def parse_channels(value) -> Mapping[str, ChannelRules]:
+    """The ``channels`` setting as :class:`ChannelRules` per platform (platforms with no entry are left out)."""
     if value is None:
-        return ChannelRules()
+        return MappingProxyType({})
     if not isinstance(value, (list, tuple)):
         _warn_once('setting channels must be a list; no channel is enabled')
-        return ChannelRules()
-    channels: dict[str, str | None] = {}
-    servers: set[str] = set()
-    every_channel = False
+        return MappingProxyType({})
+    channels: dict[str, dict[str, str | None]] = {}
+    servers: dict[str, set[str]] = {}
+    every_channel: set[str] = set()
     for entry in value:
         parsed = parse_channel(entry)
         if parsed is None:
             _warn_once('ignoring invalid channels entry %r', entry)
             continue
-        channel, guild = parsed
+        platform, channel, guild = parsed
+        listed = channels.setdefault(platform, {})
         if channel == WILDCARD:
             if guild is None:
-                every_channel = True
+                every_channel.add(platform)
             else:
-                servers.add(guild)
+                servers.setdefault(platform, set()).add(guild)
             continue
-        if channel in channels and channels[channel] != guild:
+        if channel in listed and listed[channel] != guild:
             _warn_once('channel %s is listed with different servers; it is disabled', channel)
-            channels[channel] = ''  # matches no server
+            listed[channel] = ''  # matches no server
             continue
-        channels[channel] = guild
-    return ChannelRules(MappingProxyType(channels), frozenset(servers), every_channel)
+        listed[channel] = guild
+    return MappingProxyType({
+        platform: ChannelRules(platform, MappingProxyType(listed), frozenset(servers.get(platform, ())),
+                               platform in every_channel)
+        for platform, listed in channels.items()
+    })
 
 
 @dataclass(frozen=True)
 class Settings:
     mode: str = LIVE
-    channels: ChannelRules = field(default_factory=ChannelRules)
+    channels: Mapping[str, ChannelRules] = field(default_factory=lambda: MappingProxyType({}))
     threshold: float = 0.8
     assistant_name: str = ''
     assistant_role: str = 'assistant'
@@ -153,12 +193,14 @@ class Settings:
     busy_guard: bool = True
     bot_user_id: str | None = None
 
-    def channel_scope(self, chat_id, guild_id, parent_id=None) -> str:
-        """``parent_id`` is the parent channel when ``chat_id`` is a thread."""
-        return self.channels.scope(chat_id, guild_id, parent_id)
+    def channel_scope(self, platform: str, chat_id, server_id=None, parent_id=None) -> str:
+        """``server_id`` is the Discord server; ``parent_id`` the parent channel when ``chat_id`` is a thread."""
+        rules = self.channels.get(platform)
+        return IGNORED if rules is None else rules.scope(chat_id, server_id, parent_id)
 
-    def persona(self, discord_name: str = '') -> Persona:
-        return Persona(name=self.assistant_name or discord_name, role=self.assistant_role,
+    def persona(self, platform_name: str = '') -> Persona:
+        """``platform_name`` is the bot's name on the platform, used when ``assistant_name`` is empty."""
+        return Persona(name=self.assistant_name or platform_name, role=self.assistant_role,
                        extra_instructions=self.extra_instructions)
 
 
@@ -183,7 +225,8 @@ def load_settings(get_config: Callable) -> Settings:
         # An unknown mode must not start replying to everyone.
         _warn_once('setting mode=%r is invalid; using %r', mode, MENTION_ONLY)
         mode = MENTION_ONLY
-    bot_user_id = _typed(get_config, 'bot_user_id', str, lambda v: v == '' or valid_id(v.strip())).strip()
+    bot_user_id = _typed(get_config, 'bot_user_id', str,
+                         lambda v: v == '' or discord_api.valid_id(v.strip())).strip()
     return Settings(
         mode=mode,
         channels=parse_channels(get_config('channels', None)),

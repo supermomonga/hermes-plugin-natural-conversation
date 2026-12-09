@@ -1,13 +1,13 @@
 name: natural-conversation
-version: "0.3.0"
+version: "0.4.0"
 description: >-
-  Lets a Hermes Discord bot join group-channel conversations naturally: it always answers
-  mentions and replies to its own messages, and a classifier decides when an un-mentioned
-  message is meant for it.
+  Lets a Hermes bot join group-channel conversations naturally on Discord and kokoro.io: it
+  always answers mentions (and Discord replies to its own messages), and a classifier decides
+  when an un-mentioned message is meant for it.
 manifest_version: 2
 api_version: 1
 homepage: https://github.com/supermomonga/hermes-plugin-natural-conversation
-tags: [gateway, discord]
+tags: [gateway, discord, kokoroio]
 provides_hooks:
   - pre_gateway_dispatch
   - post_gateway_admission
@@ -26,10 +26,12 @@ config_schema:
     default: []
     label: Channels
     description: >-
-      Discord channels the plugin manages. Each entry is a channel ID, "server_id/channel_id",
-      a channel link (https://discord.com/channels/<server>/<channel>), "server_id/*" (every
-      channel in that server) or "*" (every channel). Entries with a server only work in that
-      server. Add the same channels to discord.free_response_channels ("*" for every channel).
+      Channels the plugin manages. Discord: a channel ID, "server_id/channel_id", a channel link
+      (https://discord.com/channels/<server>/<channel>), "server_id/*" (every channel in that
+      server) or "*" (every Discord channel); entries with a server only work in that server.
+      kokoro.io: "kokoroio:<channel_id>", a channel link (https://kokoro.io/channels/<channel>)
+      or "kokoroio:*" (every kokoro.io channel). Make the same channels free-response in the
+      adapter (discord.free_response_channels, KOKOROIO_FREE_RESPONSE_CHANNELS).
   threshold:
     type: float
     default: 0.8
@@ -39,7 +41,9 @@ config_schema:
     type: str
     default: ""
     label: Assistant name
-    description: Name people use for the bot in the chat. Empty uses the bot's Discord display name.
+    description: >-
+      Name people use for the bot in the chat. Empty uses the bot's Discord display name or
+      kokoro.io screen name.
   assistant_role:
     type: str
     default: assistant
@@ -74,7 +78,7 @@ config_schema:
     type: bool
     default: true
     label: Replies count as mentions
-    description: Answer Discord replies to the bot's own messages as if the bot were mentioned.
+    description: Discord only. Answer Discord replies to the bot's own messages as if the bot were mentioned.
   busy_guard:
     type: bool
     default: true
@@ -85,7 +89,7 @@ config_schema:
   bot_user_id:
     type: str
     default: ""
-    label: Bot user ID
+    label: Discord bot user ID
     description: Optional. The bot's Discord user ID; detected from DISCORD_BOT_TOKEN when empty.
   typesafe_api_key:
     type: secret

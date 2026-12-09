@@ -1,6 +1,6 @@
 import pytest
 
-from natural_conversation import context
+from natural_conversation import discord_context as context
 from tests.helpers import BOT, CHANNEL, OTHER, USER, message, snowflake
 
 NOW = 1_700_000_000_000
