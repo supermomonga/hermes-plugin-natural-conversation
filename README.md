@@ -106,7 +106,13 @@ discord:
     - "222222222222222222"
   channel_overrides:
     "222222222222222222":
-      allow_silence: true          # recommended: let the agent decline with [SILENT]
+      allow_silence: true          # recommended: let the agent decline with NO_REPLY
+  channel_prompts:                 # recommended: tell the agent to decline with NO_REPLY
+    "222222222222222222": |
+      Messages in this channel reach you even when they are not addressed to you.
+      If you decide a message is not for you, reply with exactly NO_REPLY and
+      nothing else. Never send an empty reply. When someone mentions you or
+      replies to you, answer as usual.
 ```
 
 For every channel (with `channels: ["*"]` in the plugin settings):
@@ -115,6 +121,9 @@ For every channel (with `channels: ["*"]` in the plugin settings):
 discord:
   free_response_channels: "*"
   allow_silence: true              # applies to DMs too; see below
+  channel_prompts:                 # no wildcard: list each channel
+    "222222222222222222": |
+      ...
 ```
 
 - **`free_response_channels` (required).** By default the Discord adapter drops channel messages
@@ -139,6 +148,12 @@ discord:
   classifier. Prefer setting it per channel under `channel_overrides`: the platform-wide
   `discord.allow_silence` also applies to DMs, where an agent that answers with only a silence
   token then leaves the question unanswered.
+- **`channel_prompts` (recommended).** Hermes doesn't tell the agent about silence tokens. Left
+  to itself, a model that decides not to answer may return an empty reply instead; Hermes then
+  retries and posts a "no response" notice (`⚠️ ...`), which `allow_silence` does not suppress.
+  A channel prompt telling the agent to answer with exactly `NO_REPLY` turns that into silence.
+  `channel_prompts` has no wildcard, so list every managed channel; threads use their parent
+  channel's prompt.
 
 #### kokoro.io
 
@@ -158,6 +173,12 @@ kokoroio:
   channel_overrides:
     "XXXXXXXXX":
       allow_silence: true
+  channel_prompts:
+    "XXXXXXXXX": |
+      Messages in this channel reach you even when they are not addressed to you.
+      If you decide a message is not for you, reply with exactly NO_REPLY and
+      nothing else. Never send an empty reply. When someone mentions you or
+      replies to you, answer as usual.
 ```
 
 - **`KOKOROIO_ACCESS_TOKEN`.** The plugin reads the earlier messages with the adapter's bot
@@ -174,8 +195,8 @@ kokoroio:
 - **Leave `KOKOROIO_REQUIRE_MENTION` at its default `true`.** Setting it to `false` makes every
   channel free-response, and the bot answers every message in the channels the plugin does not
   manage.
-- **`allow_silence: true` (recommended)** works as described for Discord above. kokoro.io
-  channel IDs are the `XXXXXXXXX` in `https://kokoro.io/channels/XXXXXXXXX`.
+- **`allow_silence: true` and `channel_prompts` (recommended)** work as described for Discord
+  above. kokoro.io channel IDs are the `XXXXXXXXX` in `https://kokoro.io/channels/XXXXXXXXX`.
 
 ### 2. Plugin settings
 
