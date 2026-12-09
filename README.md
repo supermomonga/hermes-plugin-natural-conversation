@@ -50,10 +50,12 @@ bot replies when that probability is at or above `threshold`.
 
 The classifier is told who the bot is, so that it recognizes when people call it:
 
-- **Its names.** `assistant_name` if set, the Hermes agent's name (`display_name` in the
-  profile's `profile.yaml`, "Name and color" in the Desktop app), and the bot's name on the
-  platform (its Discord display name, or its kokoro.io screen name). The first one that is set
-  is the bot's name; the others are given as names it is also called.
+- **Its names.** `assistant_name` if set, the Hermes agent's names, and the bot's name on the
+  platform (its Discord display name, or its kokoro.io screen name). The agent's names are its
+  Bot Mode title (`ui_meta.hermes-bots.title` in the profile's `profile.yaml`, the name the
+  Desktop app shows at the top of the agent's page) and its display name (`display_name`, shown
+  under "Name and color"); the profile ID is not used. The first one that is set is the bot's
+  name; the others are given as names it is also called.
 - **Its character.** The agent's `SOUL.md` (the first 1000 characters), as a description of the
   assistant rather than instructions for the classifier. Turn it off with
   `soul_to_classifier: false`.
@@ -224,7 +226,7 @@ TYPESAFE_API_KEY=...
 | `mode` | `live` | `live`: reply when the classifier says so. `shadow`: classify and log, but never reply to un-mentioned messages (use it to tune `threshold`). `mention_only`: answer mentions and replies to the bot only; no classifier calls. |
 | `channels` | `[]` | Channels to manage. **Discord**: a channel ID, `server_id/channel_id`, a channel link (`https://discord.com/channels/<server>/<channel>`, from "Copy Link"), `server_id/*` (every channel in that server) or `*` (every Discord channel), optionally prefixed with `discord:`. Threads and forum posts follow their parent channel. An entry with a server only works in that server, even when a wildcard is also listed. See [Discord adapter settings](#discord) before using wildcards. **kokoro.io**: `kokoroio:<channel_id>`, a channel link (`https://kokoro.io/channels/<channel_id>`) or `kokoroio:*` (every kokoro.io channel). Channel names are not accepted. |
 | `threshold` | `0.8` | Reply when the classifier probability is at or above this value (0 to 1). |
-| `assistant_name` | `""` | The name people use for the bot. Empty uses the Hermes agent's name, or else the bot's Discord display name or kokoro.io screen name. The other names are passed as names the bot is also called. |
+| `assistant_name` | `""` | The name people use for the bot. Empty uses the Hermes agent's name (its Bot Mode title, or else its display name), or else the bot's Discord display name or kokoro.io screen name. The other names are passed as names the bot is also called. |
 | `assistant_role` | `assistant` | What the bot is, as told to the classifier, e.g. `office assistant` or `support bot for the infra team`. |
 | `extra_instructions` | `""` | Text appended to the classifier instructions, e.g. `This channel is for IT support. The chat is in Japanese.` |
 | `soul_to_classifier` | `true` | Send the agent's `SOUL.md` (the first 1000 characters) to the classifier as a description of the bot. |
@@ -252,8 +254,9 @@ to `mention_only` so a typo never makes the bot reply to everything.
   was posted, whether it has images) until it is decided, for at most the last 1024 messages.
 - **TypeSafe API**: the text of the message, the text of the selected earlier messages, and the
   classifier instructions. The instructions include the bot's names (`assistant_name`, the
-  Hermes agent's name, the bot's name on the platform), `assistant_role`, `extra_instructions`
-  and, unless `soul_to_classifier` is off, the first 1000 characters of the agent's `SOUL.md`.
+  Hermes agent's Bot Mode title and display name, the bot's name on the platform),
+  `assistant_role`, `extra_instructions` and, unless `soul_to_classifier` is off, the first 1000
+  characters of the agent's `SOUL.md`.
   Speakers are replaced with `assistant`, `current_author` and `participant_N`; no user IDs,
   user names or attachments are sent. Messages that mention someone are left out of the context.
 - **Logs**: message IDs, decisions, reasons and scores, and the bot's names as given to the
@@ -267,7 +270,7 @@ natural-conversation platform=discord message_id=... decision=ambient reason=cla
 natural-conversation platform=kokoroio message_id=... decision=explicit reason=mention mode=live route=agent
 natural-conversation platform=discord message_id=... decision=ambient reason=session-busy route=skip
 natural-conversation platform=kokoroio message_id=... empty_reply=replaced route=silent
-natural-conversation classifier persona name='オタクに優しいギャル' aliases=('imaginary_gal',) soul_chars=249
+natural-conversation classifier persona name='オタクに優しいギャル' aliases=('imaginary-gal',) soul_chars=249
 ```
 
 The `classifier persona` line appears at the first classification and whenever the names or
@@ -306,7 +309,7 @@ through, and the plugin kept the bot silent instead of posting Hermes' empty-rep
   Hermes update changes it, `KOKOROIO_BOT_SCREEN_NAME` in `.env` still works.
 - While the busy guard drops a message, that message is never classified, even if it was
   meant for the bot.
-- The Hermes agent's name and `SOUL.md` are read with Hermes functions that are not a documented
+- The Hermes agent's names and `SOUL.md` are read with Hermes functions that are not a documented
   plugin API (`hermes_cli.profiles.read_profile_meta`, `agent.prompt_builder.load_soul_md`). If a
   Hermes update changes them, the classifier gets only `assistant_name` and the platform name;
   set `assistant_name` and `extra_instructions` to make up for it.

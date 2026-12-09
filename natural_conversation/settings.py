@@ -205,14 +205,15 @@ class Settings:
         rules = self.channels.get(platform)
         return IGNORED if rules is None else rules.scope(chat_id, server_id, parent_id)
 
-    def persona(self, platform_name: str = '', agent_name: str = '', soul: str = '') -> Persona:
+    def persona(self, platform_name: str = '', agent_names: tuple[str, ...] = (), soul: str = '') -> Persona:
         """How the classifier knows the bot.
 
-        The name is ``assistant_name``, else the Hermes agent's name (``agent_name``), else the
-        bot's name on the platform (``platform_name``); the others become aliases. ``soul`` is
-        the agent's ``SOUL.md``, sent only with ``soul_to_classifier``.
+        The name is ``assistant_name``, else the Hermes agent's first name (``agent_names``: its
+        Bot Mode title, then its display name), else the bot's name on the platform
+        (``platform_name``); the others become aliases. ``soul`` is the agent's ``SOUL.md``, sent
+        only with ``soul_to_classifier``.
         """
-        names = [name for name in (self.assistant_name, agent_name, platform_name)
+        names = [name for name in (self.assistant_name, *agent_names, platform_name)
                  if isinstance(name, str) and name.strip()]
         return Persona(name=names[0] if names else '', role=self.assistant_role,
                        extra_instructions=self.extra_instructions, aliases=tuple(names[1:]),

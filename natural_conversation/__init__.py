@@ -246,11 +246,11 @@ class NaturalConversation:
     async def _persona(self, settings: Settings, platform_name: str) -> classifier.Persona:
         """How the classifier knows the bot: names from the settings, Hermes and the platform, and SOUL.md."""
         try:
-            agent_name, soul = await bounded(self._read_agent_profile, timeout=PROFILE_TIMEOUT)
+            agent_names, soul = await bounded(self._read_agent_profile, timeout=PROFILE_TIMEOUT)
         except Exception as exc:
             LOG.warning('%s could not read the Hermes agent profile (%s)', NAME, failure_reason(exc))
-            agent_name, soul = '', ''
-        persona = settings.persona(platform_name, agent_name, soul)
+            agent_names, soul = (), ''
+        persona = settings.persona(platform_name, agent_names, soul)
         described = (persona.name, persona.aliases, len(persona.profile))
         if described != self._logged_persona:
             self._logged_persona = described

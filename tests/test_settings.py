@@ -159,18 +159,28 @@ def test_wildcards_stay_on_their_platform():
 
 def test_persona_names_from_settings_hermes_and_the_platform():
     plain = s.load_settings(config())
-    persona = plain.persona('hermes_bot', 'オタクに優しいギャル', '# soul')
+    persona = plain.persona('hermes_bot', ('オタクに優しいギャル',), '# soul')
     assert (persona.name, persona.aliases, persona.profile) == ('オタクに優しいギャル', ('hermes_bot',), '# soul')
     assert plain.persona('hermes_bot').name == 'hermes_bot'
-    named = s.load_settings(config(assistant_name='ギャル')).persona('hermes_bot', 'オタクに優しいギャル')
+    named = s.load_settings(config(assistant_name='ギャル')).persona('hermes_bot', ('オタクに優しいギャル',))
     assert (named.name, named.aliases) == ('ギャル', ('オタクに優しいギャル', 'hermes_bot'))
-    same = plain.persona('ギャル', 'ギャル')
+    same = plain.persona('ギャル', ('ギャル',))
     assert (same.name, same.aliases) == ('ギャル', ())
+
+
+def test_persona_takes_every_agent_name_in_order():
+    """The Bot Mode title comes before the display name, as in the Desktop app."""
+    plain = s.load_settings(config())
+    persona = plain.persona('imaginary-gal', ('オタクに優しいギャル', 'ギャル'))
+    assert (persona.name, persona.aliases) == ('オタクに優しいギャル', ('ギャル', 'imaginary-gal'))
+    named = s.load_settings(config(assistant_name='ギャルちゃん')).persona(
+        'imaginary-gal', ('オタクに優しいギャル', 'ギャル'))
+    assert (named.name, named.aliases) == ('ギャルちゃん', ('オタクに優しいギャル', 'ギャル', 'imaginary-gal'))
 
 
 def test_soul_can_be_kept_from_the_classifier():
     loaded = s.load_settings(config(soul_to_classifier=False))
-    assert loaded.persona('bot', 'Agent', '# soul').profile == ''
+    assert loaded.persona('bot', ('Agent',), '# soul').profile == ''
     assert s.load_settings(config(soul_to_classifier='no')).soul_to_classifier is True
 
 

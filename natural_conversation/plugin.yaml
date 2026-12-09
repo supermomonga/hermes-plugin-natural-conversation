@@ -1,5 +1,5 @@
 name: natural-conversation
-version: "0.5.1"
+version: "0.5.2"
 description: >-
   Lets a Hermes bot join group-channel conversations naturally on Discord and kokoro.io: it
   always answers mentions (and Discord replies to its own messages), and a classifier decides
@@ -44,9 +44,9 @@ config_schema:
     default: ""
     label: Assistant name
     description: >-
-      Name people use for the bot in the chat. Empty uses the Hermes agent's name, or else the
-      bot's Discord display name or kokoro.io screen name. The other names are passed to the
-      classifier as names the bot is also called.
+      Name people use for the bot in the chat. Empty uses the Hermes agent's name (its Bot Mode
+      title, or else its display name), or else the bot's Discord display name or kokoro.io screen
+      name. The other names are passed to the classifier as names the bot is also called.
   assistant_role:
     type: str
     default: assistant

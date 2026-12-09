@@ -1,22 +1,27 @@
-"""The Hermes agent's own name and character, so the classifier knows whom people talk to.
+"""The Hermes agent's own names and character, so the classifier knows whom people talk to.
 
-People in the chat call the bot by the Hermes agent's name (``display_name`` in the profile's
-``profile.yaml``, "Name and color" in the Desktop app) as often as by its name on the platform,
-and the agent's ``SOUL.md`` says who it is. Both are read from the profile serving the message,
-through the same Hermes functions the agent uses. Anything unavailable is left empty.
+People in the chat call the bot by the Hermes agent's name as often as by its name on the
+platform, and the agent's ``SOUL.md`` says who it is. The Desktop app titles an agent with its
+Bot Mode title (``ui_meta['hermes-bots'].title`` in the profile's ``profile.yaml``), else its
+``display_name`` ("Name and color"), else the profile ID; the plugin reads the first two the
+same way, through the Hermes functions that read them. The profile ID is left out: it is an
+identifier, not a name people use. Anything unavailable is left empty.
 """
 from __future__ import annotations
 
 
-def agent_name() -> str:
-    """The Hermes agent's display name, or ``''``."""
+def agent_names() -> tuple[str, ...]:
+    """The Hermes agent's Bot Mode title and display name, those that are set, in that order."""
     try:
         from hermes_cli.profiles import read_profile_meta
         from hermes_constants import get_hermes_home
-        name = read_profile_meta(get_hermes_home()).get('display_name')
+        meta = read_profile_meta(get_hermes_home())
     except Exception:
-        return ''
-    return name.strip() if isinstance(name, str) else ''
+        return ()
+    if not isinstance(meta, dict):
+        return ()
+    names = (meta.get('bot_title'), meta.get('display_name'))
+    return tuple(name.strip() for name in names if isinstance(name, str) and name.strip())
 
 
 def soul() -> str:
@@ -29,6 +34,6 @@ def soul() -> str:
     return content.strip() if isinstance(content, str) else ''
 
 
-def read() -> tuple[str, str]:
-    """``(agent_name, soul)``."""
-    return agent_name(), soul()
+def read() -> tuple[tuple[str, ...], str]:
+    """``(agent_names, soul)``."""
+    return agent_names(), soul()
