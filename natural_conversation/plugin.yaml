@@ -1,5 +1,5 @@
 name: natural-conversation
-version: "0.4.0"
+version: "0.5.0"
 description: >-
   Lets a Hermes bot join group-channel conversations naturally on Discord and kokoro.io: it
   always answers mentions (and Discord replies to its own messages), and a classifier decides
@@ -11,6 +11,8 @@ tags: [gateway, discord, kokoroio]
 provides_hooks:
   - pre_gateway_dispatch
   - post_gateway_admission
+  - pre_llm_call
+  - transform_llm_output
 config_schema:
   mode:
     type: str

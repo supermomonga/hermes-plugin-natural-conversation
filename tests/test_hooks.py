@@ -238,12 +238,12 @@ def test_auto_created_thread_reads_the_message_from_the_parent(discord):
                  auto_thread_created=True) is None
 
 
-def test_register_wires_both_hooks():
+def test_register_wires_every_hook():
     hooks = {}
     ctx = SimpleNamespace(get_config=lambda key, default=None: default,
                           register_hook=lambda name, callback: hooks.setdefault(name, callback))
     nc.register(ctx)
-    assert set(hooks) == {'pre_gateway_dispatch', 'post_gateway_admission'}
+    assert set(hooks) == {'pre_gateway_dispatch', 'post_gateway_admission', 'pre_llm_call', 'transform_llm_output'}
 
 
 # -- busy guard ----------------------------------------------------------------------------------

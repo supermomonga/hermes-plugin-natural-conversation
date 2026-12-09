@@ -23,7 +23,7 @@ behaves as before.
 
 ## How it works
 
-The plugin uses two gateway hooks:
+The plugin uses four hooks:
 
 - **`post_gateway_admission`** decides each admitted message in a configured channel: it either
   lets the agent turn run or consumes the message silently. The gateway's text has the bot's
@@ -35,10 +35,14 @@ The plugin uses two gateway hooks:
     uses the message the adapter received over the bot WebSocket, which `pre_gateway_dispatch`
     keeps until the decision. The earlier messages come from the bot message history API
     (`GET /api/v1/bot/channels/{channel_id}/messages`) with the bot's access token.
-- **`pre_gateway_dispatch`** keeps that kokoro.io message, and runs the busy guard: it drops plain
-  un-mentioned messages while the bot is already running a turn in that channel. Without it the
-  gateway would pass them to the running turn as follow-up input before the classifier sees them.
-  Mentions, replies, commands and answers to pending approval/clarify prompts still go through.
+- **`pre_gateway_dispatch`** keeps that kokoro.io message, marks plain un-mentioned messages as
+  not addressed to the bot (see [When the agent declines](#when-the-agent-declines)), and runs the
+  busy guard: it drops plain un-mentioned messages while the bot is already running a turn in
+  that channel. Without it the gateway would pass them to the running turn as follow-up input
+  before the classifier sees them. Mentions, replies, commands and answers to pending
+  approval/clarify prompts still go through.
+- **`pre_llm_call`** and **`transform_llm_output`** apply only to the agent turns of messages the
+  classifier let through; see below.
 
 The reply decision comes from the [TypeSafe](https://typesafe.ai) classifier API
 (`jev-latest` by default), which returns the probability that the assistant should reply. The
@@ -47,12 +51,29 @@ bot replies when that probability is at or above `threshold`.
 The plugin fails closed: if Discord or the classifier can't be reached, times out, or returns
 something unexpected, the message gets no reply.
 
+### When the agent declines
+
+The classifier can be wrong, and the agent may still decide that a message it was handed is not
+for it. Hermes keeps quiet only when the agent answers with a bare silence token such as
+`NO_REPLY` and the gateway knows the message was not addressed to the bot. Otherwise it posts a
+notice instead: an empty reply becomes "⚠️ No reply: ... didn't produce a reply", and a bare
+`NO_REPLY` becomes a notice about the unexpected silence. The plugin takes care of both, so no
+`allow_silence` or `channel_prompts` setting is needed:
+
+- It marks plain un-mentioned messages as not addressed to the bot (the gateway's
+  `reply_expected = False`), which lets a bare silence token stand. Mentions, replies and DMs are
+  not marked, so a silence token there still gets the notice.
+- In the turns of the messages the classifier let through, it tells the agent that nobody
+  mentioned it and to answer with exactly `NO_REPLY` if the message is not for it. The note goes
+  with that turn's request only and is not saved in the conversation history.
+- If the model still returns nothing in such a turn, the plugin replaces Hermes' empty-reply
+  notice with `NO_REPLY.`, which the gateway treats as silence.
+
 ## Requirements
 
 - Hermes Agent with the gateway for your platform set up:
   - Discord: `DISCORD_BOT_TOKEN`, and the Discord adapter set up so that the managed channels
-    need no mention and (recommended) the agent may stay silent there. See
-    [Discord adapter settings](#discord).
+    need no mention. See [Discord adapter settings](#discord).
   - kokoro.io: the kokoro.io adapter plugin (`KOKOROIO_ACCESS_TOKEN`) with the bot's screen
     name set, and the managed channels free-response. See [kokoro.io adapter settings](#kokoroio).
 - A TypeSafe API key in `TYPESAFE_API_KEY` for the `live` and `shadow` modes.
@@ -104,15 +125,6 @@ For specific channels:
 discord:
   free_response_channels:          # required: deliver un-mentioned messages to the plugin
     - "222222222222222222"
-  channel_overrides:
-    "222222222222222222":
-      allow_silence: true          # recommended: let the agent decline with NO_REPLY
-  channel_prompts:                 # recommended: tell the agent to decline with NO_REPLY
-    "222222222222222222": |
-      Messages in this channel reach you even when they are not addressed to you.
-      If you decide a message is not for you, reply with exactly NO_REPLY and
-      nothing else. Never send an empty reply. When someone mentions you or
-      replies to you, answer as usual.
 ```
 
 For every channel (with `channels: ["*"]` in the plugin settings):
@@ -120,10 +132,6 @@ For every channel (with `channels: ["*"]` in the plugin settings):
 ```yaml
 discord:
   free_response_channels: "*"
-  allow_silence: true              # applies to DMs too; see below
-  channel_prompts:                 # no wildcard: list each channel
-    "222222222222222222": |
-      ...
 ```
 
 - **`free_response_channels` (required).** By default the Discord adapter drops channel messages
@@ -140,20 +148,11 @@ discord:
   ["server_id/*"]`, channels in the bot's other servers would become mention-free without the
   plugin deciding for them, and the bot would answer every message there. Use `server_id/*` only
   when the bot is in that one server, or list that server's channels in `free_response_channels`.
-- **`allow_silence: true` (recommended).** Messages the plugin turns away never reach the agent,
-  so this setting doesn't affect them. It matters for the messages the plugin lets through: if the
-  agent still decides the message isn't for it and answers with only a silence token such as
-  `[SILENT]` or `NO_REPLY`, Hermes on Discord normally posts a short notice in its place. With
-  `allow_silence: true` the agent stays silent instead, which makes it a second filter behind the
-  classifier. Prefer setting it per channel under `channel_overrides`: the platform-wide
-  `discord.allow_silence` also applies to DMs, where an agent that answers with only a silence
-  token then leaves the question unanswered.
-- **`channel_prompts` (recommended).** Hermes doesn't tell the agent about silence tokens. Left
-  to itself, a model that decides not to answer may return an empty reply instead; Hermes then
-  retries and posts a "no response" notice (`⚠️ ...`), which `allow_silence` does not suppress.
-  A channel prompt telling the agent to answer with exactly `NO_REPLY` turns that into silence.
-  `channel_prompts` has no wildcard, so list every managed channel; threads use their parent
-  channel's prompt.
+- **No `allow_silence` or `channel_prompts` needed.** The plugin lets the agent decline the
+  messages it was handed without a notice; see [When the agent declines](#when-the-agent-declines).
+  Earlier versions recommended both; they do no harm, but `discord.allow_silence` set for the
+  whole platform also applies to DMs, where an agent that answers with only a silence token then
+  leaves the question unanswered.
 
 #### kokoro.io
 
@@ -166,21 +165,6 @@ KOKOROIO_BOT_SCREEN_NAME=hermes                # required
 KOKOROIO_FREE_RESPONSE_CHANNELS=XXXXXXXXX      # required: the managed channels, or "*"
 ```
 
-and, recommended, in `config.yaml`:
-
-```yaml
-kokoroio:
-  channel_overrides:
-    "XXXXXXXXX":
-      allow_silence: true
-  channel_prompts:
-    "XXXXXXXXX": |
-      Messages in this channel reach you even when they are not addressed to you.
-      If you decide a message is not for you, reply with exactly NO_REPLY and
-      nothing else. Never send an empty reply. When someone mentions you or
-      replies to you, answer as usual.
-```
-
 - **`KOKOROIO_ACCESS_TOKEN`.** The plugin reads the earlier messages with the adapter's bot
   token, from the server in `KOKOROIO_URL` (`https://kokoro.io` by default), like the adapter.
 - **`KOKOROIO_BOT_SCREEN_NAME` (required).** The plugin needs the bot's screen name to tell when
@@ -190,13 +174,13 @@ kokoroio:
   in managed kokoro.io channels get no reply.
 - **`KOKOROIO_FREE_RESPONSE_CHANNELS` (required).** By default the adapter drops channel
   messages that don't mention the bot, so the plugin never sees them. List every managed channel
-  here, or use `*` with `kokoroio:*` in the plugin's `channels`. kokoro.io has no servers, so `*`
-  is just every channel the bot is in.
+  here (comma-separated; a channel ID is the `XXXXXXXXX` in
+  `https://kokoro.io/channels/XXXXXXXXX`), or use `*` with `kokoroio:*` in the plugin's
+  `channels`. kokoro.io has no servers, so `*` is just every channel the bot is in.
 - **Leave `KOKOROIO_REQUIRE_MENTION` at its default `true`.** Setting it to `false` makes every
   channel free-response, and the bot answers every message in the channels the plugin does not
   manage.
-- **`allow_silence: true` and `channel_prompts` (recommended)** work as described for Discord
-  above. kokoro.io channel IDs are the `XXXXXXXXX` in `https://kokoro.io/channels/XXXXXXXXX`.
+- **No `allow_silence` or `channel_prompts` needed**, as on Discord.
 
 ### 2. Plugin settings
 
@@ -268,7 +252,11 @@ natural-conversation message_id=... score=0.9312 threshold=0.80 context_count=4 
 natural-conversation platform=discord message_id=... decision=ambient reason=classifier-reply mode=live route=agent
 natural-conversation platform=kokoroio message_id=... decision=explicit reason=mention mode=live route=agent
 natural-conversation platform=discord message_id=... decision=ambient reason=session-busy route=skip
+natural-conversation platform=kokoroio message_id=... empty_reply=replaced route=silent
 ```
+
+`empty_reply=replaced` means the model returned nothing for a message the classifier let
+through, and the plugin kept the bot silent instead of posting Hermes' empty-reply notice.
 
 `reason` tells why a message was or was not answered (`classifier-silent`,
 `shadow-would-reply`, `not-classifiable`, `rate-limited`, `missing-classifier-key`,
@@ -295,6 +283,14 @@ natural-conversation platform=discord message_id=... decision=ambient reason=ses
   Hermes update changes it, `KOKOROIO_BOT_SCREEN_NAME` in `.env` still works.
 - While the busy guard drops a message, that message is never classified, even if it was
   meant for the bot.
+- [When the agent declines](#when-the-agent-declines) relies on Hermes internals: the gateway
+  session context that tells which message an agent turn answers (`gateway.session_context`),
+  setting `reply_expected` on the event from `pre_gateway_dispatch`, and the exact text of the
+  empty-reply notice (built with the same Hermes function the agent uses). With
+  `plugins.isolation: host` none of these are reachable, and a message the agent declines gets
+  Hermes' notice as without the plugin; set `allow_silence: true` per channel under the adapter's
+  `channel_overrides`, and a `channel_prompts` entry telling the agent to answer `NO_REPLY`,
+  instead.
 
 ## Migrating from discord-mention-probe 0.0.9
 

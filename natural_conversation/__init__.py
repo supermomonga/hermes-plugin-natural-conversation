@@ -7,7 +7,7 @@ normal Hermes agent turn run; otherwise the message is consumed silently.
 
 The flow below is the same for every chat platform. What differs (how a mention looks, where
 the message and its history come from) lives in one module per platform: ``discord_platform``
-and ``kokoroio``.
+and ``kokoroio``. How the agent declines a message it was handed lives in ``silence``.
 """
 from __future__ import annotations
 
@@ -15,7 +15,7 @@ import logging
 import time
 from collections import OrderedDict, deque
 
-from . import classifier
+from . import classifier, silence
 from .core import (
     AMBIENT,
     DECISION_DEADLINE_MS,
@@ -66,11 +66,13 @@ def control_waiting(gateway, session_key: str) -> bool:
 class NaturalConversation:
     """Hook callbacks plus the small amount of process-local state they share."""
 
-    def __init__(self, get_config, *, secret=_secret, now_ms=_now_ms, monotonic=time.monotonic, platforms=None):
+    def __init__(self, get_config, *, secret=_secret, now_ms=_now_ms, monotonic=time.monotonic, platforms=None,
+                 turn_message=silence.turn_message):
         self._get_config = get_config
         self._secret = secret
         self._now_ms = now_ms
         self._monotonic = monotonic
+        self._turn_message = turn_message
         if platforms is None:
             platforms = (DiscordPlatform(secret=secret, now_ms=now_ms, monotonic=monotonic),
                          KokoroPlatform(secret=secret, now_ms=now_ms))
@@ -78,6 +80,7 @@ class NaturalConversation:
         self._recent: OrderedDict[str, None] = OrderedDict()
         self._window: deque[float] = deque()
         self._guard_failures: set[str] = set()
+        self._ambient_turns = silence.AmbientTurns()
 
     def settings(self) -> Settings:
         return load_settings(self._get_config)
@@ -92,13 +95,15 @@ class NaturalConversation:
     # -- pre_gateway_dispatch --------------------------------------------------------------
 
     def on_pre_dispatch(self, *, event=None, gateway=None, **_):
-        """Remember what the decision needs, and run the busy guard.
+        """Remember what the decision needs, mark plain messages as unaddressed, run the busy guard.
 
         Some platforms (kokoro.io) cannot fetch the message later, so the adapter's payload is
-        read here. The busy guard drops plain un-mentioned messages while the agent is already
-        busy in that chat; otherwise the gateway would hand them to the running turn as
-        follow-up input before the classifier ever sees them. This runs before gateway auth: it
-        makes no requests and never grants anything.
+        read here. A plain message (no mention of the bot, no reply, text only) is marked as not
+        addressed to the bot, so that a bare ``NO_REPLY`` from the agent stays silent. The busy
+        guard drops plain messages while the agent is already busy in that chat; otherwise the
+        gateway would hand them to the running turn as follow-up input before the classifier
+        ever sees them. This runs before gateway auth: it makes no requests and never grants
+        anything.
         """
         source = field(event, 'source')
         platform = self._platform_for(enum_value(field(source, 'platform')), source)
@@ -111,9 +116,10 @@ class NaturalConversation:
             platform.observe(event)
         except Exception as exc:
             LOG.warning('%s could not read the %s message (%s)', NAME, platform.name, type(exc).__name__)
-        if (gateway is None or not settings.busy_guard
-                or enum_value(field(event, 'message_type')) != 'text'
-                or not platform.plain_ambient(event, settings)):
+        if enum_value(field(event, 'message_type')) != 'text' or not platform.plain_ambient(event, settings):
+            return None
+        silence.mark_unaddressed(event)
+        if gateway is None or not settings.busy_guard:
             return None
         try:
             # Private, read-only gateway queries. If they are missing or changed, do not intercept.
@@ -149,6 +155,8 @@ class NaturalConversation:
         LOG.info('%s platform=%s message_id=%s decision=%s reason=%s mode=%s route=%s', NAME, handler.name,
                  message_id if handler.valid_message_id(message_id) else '-', decision, reason, settings.mode,
                  route)
+        if route == AGENT and decision == AMBIENT:
+            self._ambient_turns.add(handler.name, message_id)
         # The normal agent turn owns reply generation and delivery for an admitted message.
         return None if route == AGENT else {'action': 'handled'}
 
@@ -208,6 +216,29 @@ class NaturalConversation:
             return AGENT, AMBIENT, 'classifier-reply'
         return SILENT, AMBIENT, 'shadow-would-reply'
 
+    # -- pre_llm_call / transform_llm_output -------------------------------------------------
+
+    def _ambient_turn(self) -> tuple[str, str] | None:
+        """``(platform, message_id)`` when the running agent turn answers a classified message."""
+        turn = self._turn_message()
+        return turn if turn is not None and turn in self._ambient_turns else None
+
+    def on_pre_llm_call(self, **_):
+        """Tell the agent how to decline a message the classifier let through."""
+        if self._ambient_turn() is None:
+            return None
+        return {'context': silence.INSTRUCTION}
+
+    def on_transform_output(self, *, response_text=None, model='', **_):
+        """Turn an empty reply to a classified message into ``NO_REPLY.`` instead of a notice."""
+        if not isinstance(response_text, str):
+            return None
+        turn = self._ambient_turn()
+        if turn is None or response_text.strip() not in silence.empty_replies(model):
+            return None
+        LOG.info('%s platform=%s message_id=%s empty_reply=replaced route=silent', NAME, *turn)
+        return silence.EMPTY_REPLACEMENT
+
     def _take_slot(self, key: str, per_minute: int) -> str | None:
         """Deduplicate and rate-limit classifier calls. Returns the refusal reason, if any."""
         if key in self._recent:
@@ -228,3 +259,5 @@ def register(ctx):
     plugin = NaturalConversation(ctx.get_config)
     ctx.register_hook('pre_gateway_dispatch', plugin.on_pre_dispatch)
     ctx.register_hook('post_gateway_admission', plugin.on_admission)
+    ctx.register_hook('pre_llm_call', plugin.on_pre_llm_call)
+    ctx.register_hook('transform_llm_output', plugin.on_transform_output)
